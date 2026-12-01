@@ -999,7 +999,7 @@ def updateTeamScore(game: DominoGame, winner: int, players: list[Player], sum_po
     end_game = False
     if game.max_datas > 0:
         end_game = game.scoreTeam1 >= game.max_datas or game.scoreTeam2 >= game.max_datas
-    if game.max_coins > 0:
+    elif game.max_coins > 0:
         end_game = abs(game.scoreTeam1) >= game.max_coins or abs(game.scoreTeam2) >= game.max_coins
     else:
         end_game = game.scoreTeam1 >= game.maxScore or game.scoreTeam2 >= game.maxScore
