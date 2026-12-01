@@ -1,4 +1,4 @@
-import json, logging
+import json, logging, struct
 from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.db import database_sync_to_async
 from datetime import datetime
@@ -8,9 +8,22 @@ from dominoapp.models import Player, DominoGame
 from dominoapp.utils import game_tools
 from dominoapp.utils.constants import WSActions
 from dominoapp.utils.api_http import RequestValidator
-from dominoapp.utils.websocket_utils import send_ws_notification, get_count_key, get_count_and_up, mark_player_online, mark_player_offline, refresh_player_online
+from dominoapp.utils.websocket_utils import send_ws_notification, get_count_key, get_count_and_up, mark_player_online, mark_player_offline, refresh_player_online, _get_redis
 
 logger = logging.getLogger('django')
+
+# ✅ AUDIO: cabecera binaria [version(1B)][codec(1B)][reserved(2B)][duration_ms(4B)]
+AUDIO_HEADER = struct.Struct(">BBHI")
+AUDIO_VERSION = 1
+CODEC_OPUS = 1
+CODEC_AAC = 2
+ALLOWED_CODECS = {CODEC_OPUS, CODEC_AAC}
+
+MAX_AUDIO_BYTES = 200 * 1024          # 200 KB (cabe en 256 KB de Daphne con margen)
+MAX_AUDIO_DURATION_MS = 15_000        # 15 s
+MIN_AUDIO_DURATION_MS = 300           # <300 ms es click/ruido
+AUDIO_RATE_LIMIT_SECONDS = 3          # 1 audio cada 3 s por jugador
+
 
 class GameConsumer(AsyncWebsocketConsumer):
     connected_players = {}  # Mapeo game_id -> { presence_key: num_conexiones } (solo local al worker)
@@ -88,9 +101,20 @@ class GameConsumer(AsyncWebsocketConsumer):
         if is_last_connection and self.user and not self.user.is_anonymous:
             await self._set_presence(is_online=False)
 
-    async def receive(self, text_data):
-        """Maneja los mensajes recibidos desde la APK"""
+    async def receive(self, text_data=None, bytes_data=None):
+        """Maneja los mensajes recibidos desde la APK (texto JSON o binario de audio)"""
         try:
+            # --- AUDIO BINARIO: frame binario puro (sin JSON), cabecera >BBHI + audio ---
+            # En WebSocket un frame es o texto o binario, nunca ambos; no se puede exigir
+            # text_data y bytes_data en la misma llamada. Antes se hacía json.loads(None).
+            if bytes_data is not None and text_data is None:
+                await self.handle_audio_binary(bytes_data)
+                return
+
+            if text_data is None:
+                await self.send_error("Mensaje vacío")
+                return
+
             data = json.loads(text_data)
             message_type = data.get('type')
 
@@ -177,6 +201,79 @@ class GameConsumer(AsyncWebsocketConsumer):
             logger.error(f"No se puede enviar el mensaje, error: {str(e)}")
             await self.send_error(f"Error al enviar mensaje: {str(e)}")
 
+    # ✅ AUDIO: handler para frame binario
+    async def handle_audio_binary(self, raw: bytes):
+        """Valida y reenvía un audio efímero a todos los jugadores de la mesa."""
+        try:
+            # --- auth ---
+            if self.user is None or self.user.is_anonymous:
+                await self.send_error("El player no está autenticado")
+                return
+
+            # --- tamaño y cabecera ---
+            if len(raw) < AUDIO_HEADER.size or len(raw) > MAX_AUDIO_BYTES:
+                await self.send_error("Audio inválido o demasiado grande")
+                return
+
+            version, codec, _res, duration_ms = AUDIO_HEADER.unpack_from(raw, 0)
+            if version != AUDIO_VERSION or codec not in ALLOWED_CODECS:
+                await self.send_error("Formato de audio no soportado")
+                return
+            if not (MIN_AUDIO_DURATION_MS <= duration_ms <= MAX_AUDIO_DURATION_MS):
+                await self.send_error("Duración de audio inválida (0.3–15 s)")
+                return
+
+            audio_bytes = raw[AUDIO_HEADER.size:]
+            if len(audio_bytes) > MAX_AUDIO_BYTES:
+                await self.send_error("Audio demasiado grande")
+                return
+
+            # --- pertenencia a mesa + rate limit + presencia ---
+            player_id = await self._get_player_id()
+            if player_id is None:
+                await self.send_error("Debe autenticarse para realizar esta acción")
+                return
+            if not await self._player_in_game(self.game_id, player_id):
+                await self.send_error("No tienes permitido enviar audios en esta mesa")
+                return
+
+            # ✅ El humano interactuó → renovar presencia
+            await self._set_presence(is_online=True)
+            
+            if not await self._check_audio_rate_limit(player_id):
+                await self.send_error("Espera unos segundos antes de enviar otro audio")
+                return
+
+            # --- broadcast a todos los de la mesa ---
+            game_id = self.game_id
+
+            # `cg` (contador actualizado para sincronización), igual que el resto de mensajes.
+            count_key = await self._get_count_and_up(game_id)
+
+            payload = {
+                "a": WSActions.NEW_AUDIO_MESSAGE,   # "NAM"
+                "cg": count_key,
+                "d": {
+                    "p": player_id,
+                    "c": codec,                     # 1=Opus, 2=AAC
+                    "du": duration_ms,
+                    "ts": datetime.now().isoformat(),
+                },
+            }
+
+            # ✅ Un único evento `game_update` mediante send_ws_notification:
+            #    notificación `data` + `audio` consecutivo, en el MISMO evento.
+            #    `send_ws_notification` es SYNC y usa async_to_sync por dentro
+            #    → ejecutar en hilo con database_sync_to_async dentro de async.
+            await database_sync_to_async(send_ws_notification)(
+                game_id=game_id,
+                payload=payload,
+                audio=audio_bytes,
+            )
+        except Exception as e:
+            logger.error(f"Error en audio binario mesa {self.game_id}: {e}")
+            await self.send_error("No se pudo enviar el audio")
+
     @database_sync_to_async
     def perform_send(self, game_id, user_id, message):
         try:
@@ -256,8 +353,15 @@ class GameConsumer(AsyncWebsocketConsumer):
         }))
 
     async def game_update(self, event):
-        """Envia el mensaje de actualizacion al WS."""
+        """
+        Envia el mensaje de actualizacion al WS.
+        `event['payload']` -> JSON (`data`). `event.get('audio')` -> bytes opcionales.
+        Si no hay `audio`, se mantiene el comportamiento actual (solo texto).
+        Con `audio`, se envía consecutivo a `data` en el mismo evento (`await`ed; dispatch secuencial).
+        """
         await self.send(text_data=json.dumps(event['payload']))
+        if event.get("audio") is not None:
+            await self.send(bytes_data=event["audio"])
 
     @classmethod
     def get_players_in_games(cls):
@@ -292,6 +396,27 @@ class GameConsumer(AsyncWebsocketConsumer):
             return Player.objects.get(user__id=self.user.id).id
         except Player.DoesNotExist:
             return None
+
+    @database_sync_to_async
+    def _player_in_game(self, game_id, player_id):
+        """¿El player pertenece a esta mesa? (para validar envío de audio/chat)."""
+        if player_id is None:
+            return False
+        return DominoGame.objects.filter(id=game_id).filter(
+            Q(player1__id=player_id) | Q(player2__id=player_id) |
+            Q(player3__id=player_id) | Q(player4__id=player_id)
+        ).exists()
+
+    @database_sync_to_async
+    def _check_audio_rate_limit(self, player_id):
+        """1 audio cada AUDIO_RATE_LIMIT_SECONDS por jugador (Redis SET NX EX)."""
+        try:
+            r = _get_redis()
+            key = f"audio_rl:{self.game_id}:{player_id}"
+            return bool(r.set(key, "1", ex=AUDIO_RATE_LIMIT_SECONDS, nx=True))
+        except Exception as e:
+            logger.error(f"_check_audio_rate_limit error: {e}")
+            return True  # fail-open: no bloquear audio si Redis falla
 
     @database_sync_to_async
     def _get_count_and_up(self, game_id):

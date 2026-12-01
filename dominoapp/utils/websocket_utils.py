@@ -6,7 +6,22 @@ import logging, redis
 
 logger = logging.getLogger('django')
 
-def send_ws_notification(game_id, payload):
+# TTL del contador de actualizaciones del lobby (`count_lobby`):
+# si en 30 min no se vuelve a actualizar (INCR), Redis lo borra.
+COUNT_LOBBY_TTL_SECONDS = 1800  # 30 minutos
+
+def send_ws_notification(game_id, payload, audio=None):
+    """
+    Envía una notificación `game_update` a la mesa `g_<game_id>`.
+
+    `payload`  -> JSON (json.dumps en `game_update`).
+    `audio`    -> bytes de audio OPCIONALES, enviados como frame binario CONSECUTIVO
+                  a la `data`, dentro del MISMO evento `game_update`.
+                  NO va dentro de `payload` (json.dumps no serializa bytes).
+
+    Backward-compatible: `send_ws_notification(game_id, payload)` → `audio=None`
+    → `game_update` solo manda texto, como antes. Si no se envía audio, no cambia nada.
+    """
     try:
         channel_layer = get_channel_layer()
                         
@@ -14,7 +29,8 @@ def send_ws_notification(game_id, payload):
             f'g_{game_id}',
             {
                 "type": "game_update",
-                "payload": payload
+                "payload": payload,
+                "audio": audio,
             }
         )
     except Exception as e:
@@ -137,9 +153,10 @@ async def async_get_count_lobby_up():
                 # Incrementa una sola vez para toda la sala
                 current_count = await conn.incr(redis_key)
 
-                # Configurar expiración de 1 hora (3600 segundos)
-                # Cada vez que hay un mensaje, el cronómetro de 1 hora se reinicia
-                await conn.expire(redis_key, 3600)
+                # Configurar expiración de 30 minutos (1800 segundos)
+                # Cada vez que hay una actualización, el cronómetro de 30 min se reinicia.
+                # Si en 30 min no se actualiza, Redis borra la llave.
+                await conn.expire(redis_key, COUNT_LOBBY_TTL_SECONDS)
 
                 return current_count
         except Exception as e:
@@ -171,9 +188,8 @@ def get_count_lobby_key():
                 # 2. Si no existe, devolvemos 0. Si existe, lo convertimos a entero.
                 current_count = int(val) if val is not None else 0
 
-                # 3. Refrescar la expiración de 1 hora
-                if val is not None:
-                    await conn.expire(redis_key, 3600)
+                # 3. NO refrescamos el TTL al leer: la expiración de 30 min
+                #    cuenta desde la última ACTUALIZACIÓN (INCR), no desde la última lectura.
                     
                 return current_count
         except Exception as e:
