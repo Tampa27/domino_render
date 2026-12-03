@@ -2,7 +2,7 @@ from django.contrib import admin
 from django import forms
 from django.urls import reverse
 from django.utils.html import format_html
-from django.db.models import Subquery, OuterRef
+from django.db.models import Subquery, OuterRef, Prefetch
 from django_admin_listfilter_dropdown.filters import SimpleListFilter
 from datetime import datetime, timedelta
 from django.utils import timezone
@@ -10,7 +10,7 @@ from dateutil.relativedelta import relativedelta
 from dominoapp.models import Player, Bank, RulesGame, DominoGame, Tournament, Transaction, Marketing, BlockPlayer, \
         MoveRegister, AppVersion, Payment, ReferralPlayers, CurrencyRate, Match_Game, Round, Pair, \
     BankAccount,ChatMessage, ChatRoom, PackageCoins, SummaryPlayer, PlayerReward, Status_Transaction, \
-    Notification, Manager, Send_Notification
+    Notification, Manager, Send_Notification, Status_Payment
 from dominoapp.utils.admin_helpers import AdminHelpers
 from dominoapp.utils.players_tools import get_reward_type_choices
 from dominoapp.utils.constants import TransactionStatus
@@ -285,9 +285,16 @@ class StatusTransactionInline(admin.TabularInline):
     extra = 0
     max_num = 0
 
+    def get_queryset(self, request):
+        return (
+            super().get_queryset(request)
+            .select_related('status_transaction')
+            .order_by('-status_transaction__created_at')
+        )
+
     def status(self, instance):
         return instance.status_transaction.status
-    
+
     def created_at(self, instance):
         return instance.status_transaction.created_at
 
@@ -437,10 +444,23 @@ class TransactionAdmin(admin.ModelAdmin):
     actions = [AdminHelpers.get_pdf_resume_transaction]
     show_full_result_count = False
 
+    # No renderizar <select> con todos los Player/DominoGame/BankAccount/PlayerReward.
+    raw_id_fields = ['from_user', 'to_user', 'game', 'admin', 'bank_account', 'reward']
+
+    def get_queryset(self, request):
+        return (
+            super().get_queryset(request)
+            .select_related('from_user', 'to_user', 'game', 'admin', 'bank_account', 'reward')
+            .prefetch_related(
+                Prefetch('status_list', queryset=Status_Transaction.objects.order_by('-created_at'))
+            )
+        )
+
     def status(self, obj):
-        if obj.status_list.count() == 0:
+        statuses = obj.status_list.all()
+        if not statuses:
             return "----"
-        return obj.status_list.last().status
+        return statuses[0].status
 
 class PaymentAdmin(admin.ModelAdmin):
     list_display = [
@@ -455,7 +475,6 @@ class PaymentAdmin(admin.ModelAdmin):
     ]
     inlines = []
     list_filter = [
-        "user",
         "created_at",
         "paid_time"
     ]
@@ -464,8 +483,41 @@ class PaymentAdmin(admin.ModelAdmin):
     actions = []
     show_full_result_count = False
 
+    list_select_related = ["user", "transaction", "package_coins"]
+
+    # No renderizar <select multiple>/<select> con todo Status_Payment/Transaction/Player/PackageCoins.
+    raw_id_fields = ["user", "transaction", "package_coins"]
+
+    # El historial de estados no se edita aquí; se muestra status read-only.
+    exclude = ["status_list"]
+    readonly_fields = ["id", "created_at", "paid_time", "status"]
+    fields = [
+        "id",
+        "external_id",
+        "user",
+        "amount",
+        "package_coins",
+        "transaction",
+        "currency",
+        "created_at",
+        "paid_time",
+        "status",
+    ]
+
+    def get_queryset(self, request):
+        return (
+            super().get_queryset(request)
+            .select_related("user", "transaction", "package_coins")
+            .prefetch_related(
+                Prefetch("status_list", queryset=Status_Payment.objects.order_by("-created_at"))
+            )
+        )
+
     def status(self, obj):
-        return obj.status_list.last().status if obj.status_list.count()>0 else None
+        statuses = obj.status_list.all()
+        if not statuses:
+            return None
+        return statuses[0].status
 
 
 class MarketingAdmin(admin.ModelAdmin):
