@@ -8,7 +8,7 @@ from dominoapp.models import Player, DominoGame
 from dominoapp.utils import game_tools
 from dominoapp.utils.constants import WSActions
 from dominoapp.utils.api_http import RequestValidator
-from dominoapp.utils.websocket_utils import send_ws_notification, get_count_key, get_count_and_up, mark_player_online, mark_player_offline, refresh_player_online, _get_redis
+from dominoapp.utils.websocket_utils import send_ws_notification, get_count_key, get_count_and_up, mark_player_online, mark_player_offline, refresh_player_online, check_audio_rate_limit
 
 logger = logging.getLogger('django')
 
@@ -22,7 +22,6 @@ ALLOWED_CODECS = {CODEC_OPUS, CODEC_AAC}
 MAX_AUDIO_BYTES = 200 * 1024          # 200 KB (cabe en 256 KB de Daphne con margen)
 MAX_AUDIO_DURATION_MS = 15_000        # 15 s
 MIN_AUDIO_DURATION_MS = 300           # <300 ms es click/ruido
-AUDIO_RATE_LIMIT_SECONDS = 3          # 1 audio cada 3 s por jugador
 
 
 class GameConsumer(AsyncWebsocketConsumer):
@@ -132,7 +131,7 @@ class GameConsumer(AsyncWebsocketConsumer):
         except json.JSONDecodeError:
             await self.send_error("Formato JSON inválido")
         except Exception as e:
-            logger.error(f"Error en receive: {e}")
+            logger.error(f"Error en receive del juego. Error: {e}")
             await self.send_error(f"Error interno: {str(e)}")
 
     async def handle_move(self, data):
@@ -240,7 +239,7 @@ class GameConsumer(AsyncWebsocketConsumer):
             # ✅ El humano interactuó → renovar presencia
             await self._set_presence(is_online=True)
             
-            if not await self._check_audio_rate_limit(player_id):
+            if not await database_sync_to_async(check_audio_rate_limit)(str(self.game_id), player_id):
                 await self.send_error("Espera unos segundos antes de enviar otro audio")
                 return
 
@@ -406,17 +405,6 @@ class GameConsumer(AsyncWebsocketConsumer):
             Q(player1__id=player_id) | Q(player2__id=player_id) |
             Q(player3__id=player_id) | Q(player4__id=player_id)
         ).exists()
-
-    @database_sync_to_async
-    def _check_audio_rate_limit(self, player_id):
-        """1 audio cada AUDIO_RATE_LIMIT_SECONDS por jugador (Redis SET NX EX)."""
-        try:
-            r = _get_redis()
-            key = f"audio_rl:{self.game_id}:{player_id}"
-            return bool(r.set(key, "1", ex=AUDIO_RATE_LIMIT_SECONDS, nx=True))
-        except Exception as e:
-            logger.error(f"_check_audio_rate_limit error: {e}")
-            return True  # fail-open: no bloquear audio si Redis falla
 
     @database_sync_to_async
     def _get_count_and_up(self, game_id):

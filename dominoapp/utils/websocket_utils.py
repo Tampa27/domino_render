@@ -36,7 +36,14 @@ def send_ws_notification(game_id, payload, audio=None):
     except Exception as e:
         logger.error(f"Error en send_ws_notification: {e}")
 
-def send_ws_to_lobby(payload):
+def send_ws_to_lobby(payload, audio=None):
+    """
+    Envía una notificación `lobby_update` al grupo `lobby_group`.
+
+    `payload` -> JSON. `audio` -> bytes opcionales, enviados como frame binario
+    CONSECUTIVO a la `data`, en el MISMO evento. Backward-compatible:
+    `send_ws_to_lobby(payload)` -> `audio=None` -> solo texto.
+    """
     try:
         channel_layer = get_channel_layer()
                         
@@ -44,7 +51,8 @@ def send_ws_to_lobby(payload):
             f'lobby_group',
             {
                 "type": "lobby_update",
-                "payload": payload
+                "payload": payload,
+                "audio": audio
             }
         )
     except Exception as e:
@@ -266,6 +274,29 @@ def _get_redis():
     if _redis_client is None:
         _redis_client = redis.from_url(settings.CELERY_BROKER_URL, decode_responses=True)
     return _redis_client
+
+AUDIO_RATE_LIMIT_SECONDS = 3  # 1 audio cada 3 s por jugador
+
+def check_audio_rate_limit(scope_key: str, player_id: int, seconds: int = AUDIO_RATE_LIMIT_SECONDS) -> bool:
+    """
+    1 audio cada `seconds` por jugador (Redis SET NX EX).
+
+    `scope_key` separa el límite por sala: clave `audio_rl:<scope_key>:<player_id>`.
+    En una mesa pasar el game_id (p. ej. str(game_id)); en el lobby un valor fijo
+    como 'lobby'.
+
+    Devuelve True si se permite el audio, False si hay que esperar.
+    Fail-open: devuelve True si Redis falla (no bloquear audio).
+
+    Función síncrona; desde código async usar `database_sync_to_async`.
+    """
+    try:
+        r = _get_redis()
+        key = f"audio_rl:{scope_key}:{player_id}"
+        return bool(r.set(key, "1", ex=seconds, nx=True))
+    except Exception as e:
+        logger.error(f"check_audio_rate_limit error: {e}")
+        return True  # fail-open: no bloquear audio si Redis falla
 
 def _online_key(game_id: int, player_id: int) -> str:
     return f"game:{int(game_id)}:online:p{int(player_id)}"
