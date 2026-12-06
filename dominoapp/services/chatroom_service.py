@@ -7,6 +7,7 @@ from dominoapp.models import Player, DominoGame, ChatRoom, ChatMessage
 from dominoapp.serializers import ChatMessageSerializer, ChatRoomRetrieveSerializer, ChatRoomCreateSerializer, ChatMessageCreateSerializer, ChatMessageRetrieveSerializer
 from dominoapp.utils.websocket_utils import send_ws_chat_message, get_count_and_up_chat_key, get_count_chat_key
 from dominoapp.utils.constants import WSActions
+from dominoapp.connectors.supabase_storage import is_audio_url_from_bucket
 logger = logging.getLogger('django')
 
 
@@ -96,6 +97,24 @@ class ChatRoomService:
                 ChatMessage.objects.get(id = data["reply_to"], chat_room__id = chatroom_id)
             except:
                 data["reply_to"] = None
+
+        # Audio opcional: la APK sube el archivo por HTTP y aquí solo llega la URL.
+        audio_url = data.pop("audio_url", None)
+
+        if audio_url:
+            if not is_audio_url_from_bucket(
+                audio_url, folder="chats", scope_id=chatroom.id
+            ):
+                return 'error', "La URL del audio no es válida.", status.HTTP_400_BAD_REQUEST
+            data["audio_url"] = audio_url
+            data["message_type"] = "audio"
+        else:
+            if not (data.get("message") or "").strip():
+                return 'error', "El mensaje no puede estar vacío", status.HTTP_400_BAD_REQUEST
+            data["message_type"] = "text"
+
+        if not data.get("message"):
+            data["message"] = ""
         
         data["user"] = player.id
         data["chat_room"] = chatroom.id
@@ -110,9 +129,12 @@ class ChatRoomService:
             
             ws_data = {                
                 "p": player.id,
-                "mg": message.message,                
+                "mg": message.message,
+                "tp": message.message_type,
                 "time": message.created_at.astimezone(pytz.timezone(player.timezone)).strftime('%d-%m-%Y, %H:%M:%S')
             }
+            if message.audio_url:
+                ws_data["au"] = message.audio_url
             if "reply_to" in data and data["reply_to"]:
                 ws_data["rtmg"] = data["reply_to"]
 

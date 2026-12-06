@@ -1176,7 +1176,12 @@ class ChatMessageCreateSerializer(serializers.ModelSerializer):
     
     class Meta:
         model = ChatMessage
-        fields = ["message", "user","reply_to", "chat_room"]
+        fields = ["message", "message_type", "audio_url", "user", "reply_to", "chat_room"]
+        extra_kwargs = {
+            "message": {"required": False, "allow_blank": True},
+            "message_type": {"required": False},
+            "audio_url": {"required": False, "allow_null": True},
+        }
 
 class ChatMessageRetrieveSerializer(serializers.ModelSerializer):
     is_readed = serializers.SerializerMethodField()
@@ -1199,7 +1204,7 @@ class ChatMessageRetrieveSerializer(serializers.ModelSerializer):
     
     class Meta:
         model = ChatMessage
-        fields = ["id","message", "user","reply_to", "chat_room", "read_by", "is_readed", "created_at", "updated_at"] 
+        fields = ["id","message", "message_type", "audio_url", "user","reply_to", "chat_room", "read_by", "is_readed", "created_at", "updated_at"] 
 
 class ChatRoomSerializer(serializers.ModelSerializer):
     last_message = serializers.SerializerMethodField()

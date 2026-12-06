@@ -10,17 +10,12 @@ logger = logging.getLogger('django')
 # si en 30 min no se vuelve a actualizar (INCR), Redis lo borra.
 COUNT_LOBBY_TTL_SECONDS = 1800  # 30 minutos
 
-def send_ws_notification(game_id, payload, audio=None):
+def send_ws_notification(game_id, payload):
     """
     Envía una notificación `game_update` a la mesa `g_<game_id>`.
 
-    `payload`  -> JSON (json.dumps en `game_update`).
-    `audio`    -> bytes de audio OPCIONALES, enviados como frame binario CONSECUTIVO
-                  a la `data`, dentro del MISMO evento `game_update`.
-                  NO va dentro de `payload` (json.dumps no serializa bytes).
-
-    Backward-compatible: `send_ws_notification(game_id, payload)` → `audio=None`
-    → `game_update` solo manda texto, como antes. Si no se envía audio, no cambia nada.
+    `payload` -> JSON (json.dumps en `game_update`). Por el WebSocket solo
+    viaja JSON; los audios se suben por HTTP y se difunde su URL.
     """
     try:
         channel_layer = get_channel_layer()
@@ -30,19 +25,17 @@ def send_ws_notification(game_id, payload, audio=None):
             {
                 "type": "game_update",
                 "payload": payload,
-                "audio": audio,
             }
         )
     except Exception as e:
         logger.error(f"Error en send_ws_notification: {e}")
 
-def send_ws_to_lobby(payload, audio=None):
+def send_ws_to_lobby(payload):
     """
     Envía una notificación `lobby_update` al grupo `lobby_group`.
 
-    `payload` -> JSON. `audio` -> bytes opcionales, enviados como frame binario
-    CONSECUTIVO a la `data`, en el MISMO evento. Backward-compatible:
-    `send_ws_to_lobby(payload)` -> `audio=None` -> solo texto.
+    `payload` -> JSON. Por el WebSocket solo viaja JSON; los audios se suben
+    por HTTP y se difunde su URL.
     """
     try:
         channel_layer = get_channel_layer()
@@ -52,7 +45,6 @@ def send_ws_to_lobby(payload, audio=None):
             {
                 "type": "lobby_update",
                 "payload": payload,
-                "audio": audio
             }
         )
     except Exception as e:
