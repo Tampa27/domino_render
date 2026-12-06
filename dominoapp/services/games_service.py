@@ -242,7 +242,7 @@ class GameService:
 
         game_data["count_g"]= get_count_key(game_id)  # Obtenemos el contador actual de esta mesa]  
 
-        online_ids = get_online_players(game_id)
+        online_ids = get_online_players(game_id, [p.id for p in players])
         for p_data in players_data:
             p_data["online"] = p_data["id"] in online_ids
 
@@ -565,21 +565,22 @@ class GameService:
                     except Exception as error:
                         logger.error(f"Error al enviar el WS en el join. Error: {error}")
 
-                    try:
-                        count_key = get_count_lobby_and_up()
-                        transaction.on_commit(lambda ck=count_key: send_ws_to_lobby(
-                            payload={
-                                "a": WSActions.GAME_UPDATE,
-                                "cg": ck,
-                                "d": {
-                                    "gid": game.id,
-                                    "st": game.status,
-                                    "number_player": game.count_players
-                                } 
-                            }
-                        ))
-                    except Exception as error:
-                        logger.error(f"Error enviando el ws del lobby en el join. Error: {error}")
+                    if game.rules is None and game.tournament is None:
+                        try:
+                            count_key = get_count_lobby_and_up()
+                            transaction.on_commit(lambda ck=count_key: send_ws_to_lobby(
+                                payload={
+                                    "a": WSActions.GAME_UPDATE,
+                                    "cg": ck,
+                                    "d": {
+                                        "gid": game.id,
+                                        "st": game.status,
+                                        "number_player": game.count_players
+                                    } 
+                                }
+                            ))
+                        except Exception as error:
+                            logger.error(f"Error enviando el ws del lobby en el join. Error: {error}")
 
                     if game.status=='ready':
                         try:

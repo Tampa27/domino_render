@@ -305,13 +305,21 @@ def mark_player_online(game_id: int, player_id: int) -> bool:
     """
     Renueva la presencia con TTL.
     Devuelve True si la key NO existía (transición offline→online).
+
+    En el caso normal (jugador ya online) solo se envía un EXPIRE.
+    El SET se ejecuta únicamente cuando la key no existe.
     """
     try:
         r = _get_redis()
         key = _online_key(game_id, player_id)
-        existed = r.exists(key)
-        r.set(key, "1", ex=PRESENCE_TTL)
-        return not bool(existed)
+
+        # Camino rápido: ya estaba online, solo renovamos el TTL.
+        if r.expire(key, PRESENCE_TTL):
+            return False
+
+        # Primera conexión (o key expirada): crear con SET NX para evitar
+        # que dos workers notifiquen la misma transición a la vez.
+        return bool(r.set(key, "1", ex=PRESENCE_TTL, nx=True))
     except Exception as e:
         logger.error(f"mark_player_online error: {e}")
         return False
@@ -336,19 +344,29 @@ def is_player_online(game_id: int, player_id: int) -> bool:
         logger.error(f"is_player_online error: {e}")
         return False
 
-def get_online_players(game_id: int) -> set:
-    """Devuelve el set de player_ids online en la mesa (SCAN)."""
+def get_online_players(game_id: int, player_ids) -> set:
+    """
+    Devuelve el subconjunto de `player_ids` que está online en la mesa.
+
+    Usa un pipeline de EXISTS (O(1) por jugador) en lugar de recorrer todo
+    el keyspace con SCAN. El coste depende solo de los jugadores consultados,
+    no del número total de claves de Redis.
+    """
+    player_ids = list(player_ids)
+    if not player_ids:
+        return set()
+
     try:
         r = _get_redis()
-        pattern = f"game:{int(game_id)}:online:p*"
-        result = set()
-        for k in r.scan_iter(match=pattern, count=100):
-            try:
-                pid = int(k.rsplit("p", 1)[1])
-                result.add(pid)
-            except (ValueError, IndexError):
-                continue
-        return result
+        pipe = r.pipeline(transaction=False)
+        for player_id in player_ids:
+            pipe.exists(_online_key(game_id, player_id))
+        results = pipe.execute()
+        return {
+            int(player_id)
+            for player_id, online in zip(player_ids, results)
+            if online
+        }
     except Exception as e:
         logger.error(f"get_online_players error: {e}")
         return set()
