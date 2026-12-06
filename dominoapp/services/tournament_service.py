@@ -479,7 +479,7 @@ class TournamentService:
                         "cg": ck,
                         "d": {
                             "tid": tournament.id,
-                            "winner_tournament": winner_tournament                            
+                            "winner_tournament": winner_tournament
                         } 
                     }
                 ))

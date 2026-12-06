@@ -111,21 +111,22 @@ def startGame1(game: DominoGame, players: list[Player]):
         except Exception as e:
             logger_discord.error(f"Error lanzando async_update_summarys para banco en startGame1: {e}")
 
-        try:
-            count_key = get_count_lobby_and_up()
-            transaction.on_commit(lambda ck=count_key: send_ws_to_lobby(
-                payload={
-                    "a": WSActions.GAME_UPDATE,
-                    "cg": ck,
-                    "d": {
-                        "gid": game.id,
-                        "st": game.status,
-                        "number_player": game.count_players
-                    } 
-                }
-            ))
-        except Exception as error:
-            logger.error(f"Error enviando el ws del lobby en el start. Error: {error}")
+        if game.rules is None and game.tournament is None:
+            try:
+                count_key = get_count_lobby_and_up()
+                transaction.on_commit(lambda ck=count_key: send_ws_to_lobby(
+                    payload={
+                        "a": WSActions.GAME_UPDATE,
+                        "cg": ck,
+                        "d": {
+                            "gid": game.id,
+                            "st": game.status,
+                            "number_player": game.count_players
+                        } 
+                    }
+                ))
+            except Exception as error:
+                logger_discord.error(f"Error enviando el ws del lobby en el start. Error: {error}")
 
 
     except Exception as e:
@@ -213,22 +214,23 @@ def movement(game: DominoGame, player: Player, players: list[Player], tile: str,
             socket_payload["d"]["st1"] = game.scoreTeam1
             socket_payload["d"]["st2"] = game.scoreTeam2
             socket_payload["d"]["sp"] = [p.points for p in players]
-        
-        try:
-            count_key = get_count_lobby_and_up()
-            transaction.on_commit(lambda ck=count_key: send_ws_to_lobby(
-                payload={
-                    "a": WSActions.GAME_UPDATE,
-                    "cg": ck,
-                    "d": {
-                        "gid": game.id,
-                        "st": game.status,
-                        "number_player": game.count_players
-                    } 
-                }
-            ))
-        except Exception as error:
-            logger.error(f"Error enviando el ws del lobby en el movement. Error: {error}")
+
+        if game.rules is None and game.tournament is None:
+            try:
+                count_key = get_count_lobby_and_up()
+                transaction.on_commit(lambda ck=count_key: send_ws_to_lobby(
+                    payload={
+                        "a": WSActions.GAME_UPDATE,
+                        "cg": ck,
+                        "d": {
+                            "gid": game.id,
+                            "st": game.status,
+                            "number_player": game.count_players
+                        } 
+                    }
+                ))
+            except Exception as error:
+                logger_discord.error(f"Error enviando el ws del lobby en el movement. Error: {error}")
 
         if game.status == "fg" and game.in_rule and game.inPairs:
             # asignar 5 monedas de promocion por concluir un juego en una mesa
@@ -682,8 +684,8 @@ def move1(game_id: int, player_request: Player, tile: str):
                         game_id= game.id,
                         payload= payload
                     ))
-                except Exception as error:
-                    logger_discord.error(f"Error al enviar el WS en el move1: {error}")
+                except Exception as exc_error:
+                    logger_discord.error(f"Error al enviar el WS en el move1: {exc_error}")
 
                 return None
             return error
@@ -907,22 +909,23 @@ def exitPlayer(game: DominoGame, player: Player, players: list[Player], totalPla
     # Guardado final de objetos
     player.save(update_fields=['points', 'start_coins', 'tiles', 'isPlaying', 'earned_coins', 'recharged_coins', 'lastTimeInGame', 'lastTimeInSystem'])
     game.save(update_fields=['player1', 'player2', 'player3', 'player4', 'status', 'starter', 'winner', 'board'])
-    
-    try:
-        count_key = get_count_lobby_and_up()
-        transaction.on_commit(lambda ck=count_key: send_ws_to_lobby(
-            payload={
-                "a": WSActions.GAME_UPDATE,
-                "cg": ck,
-                "d": {
-                    "gid": game.id,
-                    "st": game.status,
-                    "number_player": game.count_players
-                } 
-            }
-        ))
-    except Exception as error:
-        logger.error(f"Error enviando el ws del lobby en el join. Error: {error}")
+
+    if game.rules is None and game.tournament is None:
+        try:
+            count_key = get_count_lobby_and_up()
+            transaction.on_commit(lambda ck=count_key: send_ws_to_lobby(
+                payload={
+                    "a": WSActions.GAME_UPDATE,
+                    "cg": ck,
+                    "d": {
+                        "gid": game.id,
+                        "st": game.status,
+                        "number_player": game.count_players
+                    } 
+                }
+            ))
+        except Exception as error:
+            logger_discord.error(f"Error enviando el ws del lobby en el join. Error: {error}")
 
     return True
 

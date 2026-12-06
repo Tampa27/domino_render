@@ -10,7 +10,7 @@ from dominoapp.serializers import List_Rules_Game_Serializer, GameSerializer, Pl
 from dominoapp.utils import game_tools
 from dominoapp.utils.async_task_helper import safe_async_task
 from dominoapp.tasks import async_update_player_presence
-from dominoapp.utils.websocket_utils import send_ws_notification, send_ws_to_lobby, get_count_and_up, get_count_lobby_and_up
+from dominoapp.utils.websocket_utils import send_ws_notification, get_count_and_up # por ahora las mesas de reglas no se muestran en el lobby, send_ws_to_lobby, get_count_lobby_and_up
 from dominoapp.utils.constants import WSActions
 import logging
 logger = logging.getLogger('django')
@@ -243,21 +243,22 @@ class RuleService:
                     except Exception as error:
                         logger.error(f"Error al enviar el WS en el join. Error: {error}")
 
-                    try:
-                        count_key = get_count_lobby_and_up()
-                        transaction.on_commit(lambda ck=count_key: send_ws_to_lobby(
-                            payload={
-                                "a": WSActions.GAME_UPDATE,
-                                "cg": ck,
-                                "d": {
-                                    "gid": game.id,
-                                    "st": game.status,
-                                    "number_player": game.count_players
-                                } 
-                            }
-                        ))
-                    except Exception as error:
-                        logger.error(f"Error enviando el ws del lobby en el join. Error: {error}")
+                    # las mesas de reglas no se muestran en el lobby
+                    # try:
+                    #     count_key = get_count_lobby_and_up()
+                    #     transaction.on_commit(lambda ck=count_key: send_ws_to_lobby(
+                    #         payload={
+                    #             "a": WSActions.GAME_UPDATE,
+                    #             "cg": ck,
+                    #             "d": {
+                    #                 "gid": game.id,
+                    #                 "st": game.status,
+                    #                 "number_player": game.count_players
+                    #             } 
+                    #         }
+                    #     ))
+                    # except Exception as error:
+                    #     logger.error(f"Error enviando el ws del lobby en el join. Error: {error}")
 
                 player.inactive_player = False
                 player.send_delete_email = False
@@ -434,21 +435,22 @@ class RuleService:
                     except Exception as error:
                         logger.error(f"Error al enviar el WS en el join. Error: {error}")
 
-                    try:
-                        count_key = get_count_lobby_and_up()
-                        transaction.on_commit(lambda ck=count_key: send_ws_to_lobby(
-                            payload={
-                                "a": WSActions.GAME_UPDATE,
-                                "cg": ck,
-                                "d": {
-                                    "gid": game.id,
-                                    "st": game.status,
-                                    "number_player": game.count_players
-                                } 
-                            }
-                        ))
-                    except Exception as error:
-                        logger.error(f"Error enviando el ws del lobby en el join. Error: {error}")
+                    # las mesas de reglas no se muestran en el lobby
+                    # try:
+                    #     count_key = get_count_lobby_and_up()
+                    #     transaction.on_commit(lambda ck=count_key: send_ws_to_lobby(
+                    #         payload={
+                    #             "a": WSActions.GAME_UPDATE,
+                    #             "cg": ck,
+                    #             "d": {
+                    #                 "gid": game.id,
+                    #                 "st": game.status,
+                    #                 "number_player": game.count_players
+                    #             } 
+                    #         }
+                    #     ))
+                    # except Exception as error:
+                    #     logger.error(f"Error enviando el ws del lobby en el join. Error: {error}")
 
                 player.inactive_player = False
                 player.send_delete_email = False
