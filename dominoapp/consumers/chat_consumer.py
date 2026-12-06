@@ -76,8 +76,18 @@ class ChatConsumer(AsyncWebsocketConsumer):
             self.channel_name
         )
 
-    async def receive(self, text_data):
-        """Maneja los mensajes recibidos desde la APK"""
+    async def receive(self, text_data=None, bytes_data=None):
+        """Maneja solo mensajes JSON: el audio va por HTTP y aquí solo llega la URL."""
+        if bytes_data is not None:
+            await self.send_error(
+                "El audio debe subirse por HTTP; por el socket solo se envía la URL."
+            )
+            return
+
+        if text_data is None:
+            await self.send_error("Mensaje vacío")
+            return
+
         try:
             data = json.loads(text_data)
             message_type = data.get('type')
@@ -105,9 +115,14 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 return
             
             chat_id = self.scope['url_route']['kwargs']['chat_id']
-            message = data.get('message')
+            message = data.get('message') or ""
+            audio_url = data.get('audio_url')
             reply_to = data.get('reply_to')
-                        
+
+            if not message and not audio_url:
+                await self.send_error("El mensaje no puede estar vacío.")
+                return
+                         
             is_valid = RequestValidator.validate_uuid(str(chat_id))
 
             if not is_valid:

@@ -748,7 +748,13 @@ class ChatRoom(models.Model):
     
 class ChatMessage(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, unique=True, db_index=True)
-    message = models.TextField()
+    message = models.TextField(blank=True)
+    message_type = models.CharField(
+        max_length=10,
+        choices=[("text", "text"), ("audio", "audio")],
+        default="text",
+    )
+    audio_url = models.URLField(max_length=500, blank=True, null=True)
     user = models.ForeignKey(Player, related_name="user_sender", on_delete=models.SET_NULL, blank=True, null=True)
     reply_to = models.ForeignKey('self', on_delete=models.SET_NULL, blank=True, null=True, related_name="replies")
     chat_room = models.ForeignKey(ChatRoom, on_delete=models.CASCADE, related_name="messages")
@@ -765,10 +771,13 @@ class ChatMessage(models.Model):
     def get_reply_preview(self):
         """Obtiene una vista previa del mensaje que se responde"""
         if self.reply_to:
+            preview = self.reply_to.message[:100]
+            if not preview and self.reply_to.message_type == "audio":
+                preview = "[Audio]"
             return {
                 "id": self.reply_to.id,
                 "user": self.reply_to.user.alias,
-                "message": self.reply_to.message[:100],
+                "message": preview,
                 "created_at": self.reply_to.created_at
             }
         return None

@@ -1,4 +1,4 @@
-import json, logging, struct
+import json, logging
 from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.db import database_sync_to_async
 from datetime import datetime
@@ -9,17 +9,12 @@ from dominoapp.utils import game_tools
 from dominoapp.utils.constants import WSActions
 from dominoapp.utils.api_http import RequestValidator
 from dominoapp.utils.websocket_utils import send_ws_notification, get_count_key, get_count_and_up, mark_player_online, mark_player_offline, refresh_player_online, check_audio_rate_limit
+from dominoapp.connectors.supabase_storage import is_audio_url_from_bucket
 
 logger = logging.getLogger('django')
 
-# ✅ AUDIO: cabecera binaria [version(1B)][codec(1B)][reserved(2B)][duration_ms(4B)]
-AUDIO_HEADER = struct.Struct(">BBHI")
-AUDIO_VERSION = 1
-CODEC_OPUS = 1
-CODEC_AAC = 2
-ALLOWED_CODECS = {CODEC_OPUS, CODEC_AAC}
-
-MAX_AUDIO_BYTES = 200 * 1024          # 200 KB (cabe en 256 KB de Daphne con margen)
+# ✅ AUDIO: por el socket solo viaja la URL; el archivo se sube por HTTP.
+ALLOWED_CODECS = {1, 2}               # 1=Opus, 2=AAC
 MAX_AUDIO_DURATION_MS = 15_000        # 15 s
 MIN_AUDIO_DURATION_MS = 300           # <300 ms es click/ruido
 
@@ -101,13 +96,12 @@ class GameConsumer(AsyncWebsocketConsumer):
             await self._set_presence(is_online=False)
 
     async def receive(self, text_data=None, bytes_data=None):
-        """Maneja los mensajes recibidos desde la APK (texto JSON o binario de audio)"""
+        """Maneja solo mensajes JSON: el audio va por HTTP y aquí solo llega la URL."""
         try:
-            # --- AUDIO BINARIO: frame binario puro (sin JSON), cabecera >BBHI + audio ---
-            # En WebSocket un frame es o texto o binario, nunca ambos; no se puede exigir
-            # text_data y bytes_data en la misma llamada. Antes se hacía json.loads(None).
-            if bytes_data is not None and text_data is None:
-                await self.handle_audio_binary(bytes_data)
+            if bytes_data is not None:
+                await self.send_error(
+                    "El audio debe subirse por HTTP; por el socket solo se envía la URL."
+                )
                 return
 
             if text_data is None:
@@ -121,6 +115,8 @@ class GameConsumer(AsyncWebsocketConsumer):
                 await self.handle_move(data)
             elif message_type == WSActions.CHAT_MESSAGE:
                 await self.send_message(data)
+            elif message_type == WSActions.AUDIO_MESSAGE:
+                await self.handle_audio_url(data)
             elif message_type == WSActions.PLAYER_LEFT:
                 await self.exit_game()
             elif message_type == WSActions.PING:
@@ -200,34 +196,19 @@ class GameConsumer(AsyncWebsocketConsumer):
             logger.error(f"No se puede enviar el mensaje, error: {str(e)}")
             await self.send_error(f"Error al enviar mensaje: {str(e)}")
 
-    # ✅ AUDIO: handler para frame binario
-    async def handle_audio_binary(self, raw: bytes):
-        """Valida y reenvía un audio efímero a todos los jugadores de la mesa."""
+    async def handle_audio_url(self, data):
+        """
+        Difunde un audio ya subido por HTTP.
+
+        La APK primero hace POST /media/audio/ y recibe la URL; luego manda por
+        el socket {type: "AM", au: "<url>", c: codec, du: duracion_ms}.
+        Así el audio nunca pasa por el WebSocket ni por Redis.
+        """
         try:
-            # --- auth ---
             if self.user is None or self.user.is_anonymous:
                 await self.send_error("El player no está autenticado")
                 return
 
-            # --- tamaño y cabecera ---
-            if len(raw) < AUDIO_HEADER.size or len(raw) > MAX_AUDIO_BYTES:
-                await self.send_error("Audio inválido o demasiado grande")
-                return
-
-            version, codec, _res, duration_ms = AUDIO_HEADER.unpack_from(raw, 0)
-            if version != AUDIO_VERSION or codec not in ALLOWED_CODECS:
-                await self.send_error("Formato de audio no soportado")
-                return
-            if not (MIN_AUDIO_DURATION_MS <= duration_ms <= MAX_AUDIO_DURATION_MS):
-                await self.send_error("Duración de audio inválida (0.3–15 s)")
-                return
-
-            audio_bytes = raw[AUDIO_HEADER.size:]
-            if len(audio_bytes) > MAX_AUDIO_BYTES:
-                await self.send_error("Audio demasiado grande")
-                return
-
-            # --- pertenencia a mesa + rate limit + presencia ---
             player_id = await self._get_player_id()
             if player_id is None:
                 await self.send_error("Debe autenticarse para realizar esta acción")
@@ -236,41 +217,52 @@ class GameConsumer(AsyncWebsocketConsumer):
                 await self.send_error("No tienes permitido enviar audios en esta mesa")
                 return
 
-            # ✅ El humano interactuó → renovar presencia
             await self._set_presence(is_online=True)
-            
+
             if not await database_sync_to_async(check_audio_rate_limit)(str(self.game_id), player_id):
                 await self.send_error("Espera unos segundos antes de enviar otro audio")
                 return
 
-            # --- broadcast a todos los de la mesa ---
-            game_id = self.game_id
+            try:
+                codec = int(data.get("c"))
+                duration_ms = int(data.get("du"))
+            except (TypeError, ValueError):
+                await self.send_error("Datos de audio inválidos")
+                return
 
-            # `cg` (contador actualizado para sincronización), igual que el resto de mensajes.
-            count_key = await self._get_count_and_up(game_id)
+            if codec not in ALLOWED_CODECS:
+                await self.send_error("Formato de audio no soportado")
+                return
+            if not (MIN_AUDIO_DURATION_MS <= duration_ms <= MAX_AUDIO_DURATION_MS):
+                await self.send_error("Duración de audio inválida (0.3–15 s)")
+                return
 
+            audio_url = data.get("au") or data.get("audio_url")
+            if not is_audio_url_from_bucket(
+                audio_url, folder="tables", scope_id=self.game_id
+            ):
+                await self.send_error("La URL del audio no es válida")
+                return
+
+            count_key = await self._get_count_and_up(self.game_id)
             payload = {
                 "a": WSActions.NEW_AUDIO_MESSAGE,   # "NAM"
                 "cg": count_key,
                 "d": {
                     "p": player_id,
-                    "c": codec,                     # 1=Opus, 2=AAC
+                    "c": codec,
                     "du": duration_ms,
                     "ts": datetime.now().isoformat(),
+                    "au": audio_url,
                 },
             }
 
-            # ✅ Un único evento `game_update` mediante send_ws_notification:
-            #    notificación `data` + `audio` consecutivo, en el MISMO evento.
-            #    `send_ws_notification` es SYNC y usa async_to_sync por dentro
-            #    → ejecutar en hilo con database_sync_to_async dentro de async.
             await database_sync_to_async(send_ws_notification)(
-                game_id=game_id,
+                game_id=self.game_id,
                 payload=payload,
-                audio=audio_bytes,
             )
         except Exception as e:
-            logger.error(f"Error en audio binario mesa {self.game_id}: {e}")
+            logger.error(f"Error en audio URL mesa {self.game_id}: {e}")
             await self.send_error("No se pudo enviar el audio")
 
     @database_sync_to_async
@@ -352,15 +344,8 @@ class GameConsumer(AsyncWebsocketConsumer):
         }))
 
     async def game_update(self, event):
-        """
-        Envia el mensaje de actualizacion al WS.
-        `event['payload']` -> JSON (`data`). `event.get('audio')` -> bytes opcionales.
-        Si no hay `audio`, se mantiene el comportamiento actual (solo texto).
-        Con `audio`, se envía consecutivo a `data` en el mismo evento (`await`ed; dispatch secuencial).
-        """
+        """Envía la actualización al WS (solo JSON)."""
         await self.send(text_data=json.dumps(event['payload']))
-        if event.get("audio") is not None:
-            await self.send(bytes_data=event["audio"])
 
     @classmethod
     def get_players_in_games(cls):

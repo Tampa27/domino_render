@@ -82,18 +82,14 @@ class ChatRoomRequest:
             status_response = status.HTTP_400_BAD_REQUEST
             return is_valid, message, status_response
         
-        required_keys = [
-            "message"
-            ]
-
-        is_valid, message = RequestValidator.validate_required_key(request, required_keys)
-        if not is_valid:
-            message = message
-            status_response = status.HTTP_400_BAD_REQUEST
-            return is_valid, message, status_response
+        required_keys = []
+        
+        if "message" not in request.data and "audio_url" not in request.data:
+            return False, "Debes enviar 'message' o 'audio_url'.", status.HTTP_400_BAD_REQUEST
 
         validators = {
             "message": RequestValidator.validate_text,
+            "audio_url": RequestValidator.validate_url,
             "reply_to": RequestValidator.validate_uuid
         }
         

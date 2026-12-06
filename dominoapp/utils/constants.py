@@ -189,6 +189,7 @@ class WSActions:
     ERROR = "E"
     PING = "ping"
     CHAT_MESSAGE = "CM"
+    AUDIO_MESSAGE = "AM"
     NEW_MESSAGE = "NM"
     NEW_AUDIO_MESSAGE = "NAM"
     GAME_UPDATE = "GU"
