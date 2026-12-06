@@ -1,4 +1,5 @@
 from celery import shared_task
+from celery.exceptions import SoftTimeLimitExceeded
 import logging, os, base64
 from dominoapp.models import DominoGame, Tournament, Player, SummaryPlayer, Bank, Notification, Transaction, \
     Status_Transaction
@@ -21,23 +22,52 @@ logger = logging.getLogger('django')
 @shared_task(name="task_maestra_domino", ignore_result=True)
 def task_maestra_domino():
     """
-    Se ejecuta cada 7s. Identifica mesas activas y lanza procesos individuales.
+    Se ejecuta cada 7s. Identifica mesas activas y procesa su lógica.
+
+    IMPORTANTE (optimización de red Redis):
+    Antes se encolaba una tarea por mesa/torneo con `.delay()`. Como el worker
+    corre con `--concurrency=1`, esas tareas se ejecutaban igualmente en serie,
+    pero cada una costaba ~5 comandos Redis y ~1-2 KB de payload (LPUSH + HSET
+    unacked + BRPOP + HDEL + MULTI/EXEC). Se procesan aquí en línea: mismo
+    trabajo, ~1 mensaje de broker cada 7 s en vez de uno por mesa.
     """
     # Filtramos mesas que no estén vacías y tengan estados que requieran atención
     # Estados: 'ru' (jugando), 'fg'/'fi' (terminado), 'wt'/'ready' (esperando)
-    mesas_activas = DominoGame.objects.filter(
-        player1__isnull=False,
-        status__in=['ru', 'fg', 'fi', 'wt', 'ready']
-    ).values_list('id', flat=True)
+    try:
+        mesas_activas = list(
+            DominoGame.objects.filter(
+                player1__isnull=False,
+                status__in=['ru', 'fg', 'fi', 'wt', 'ready']
+            ).values_list('id', flat=True)
+        )
+    except Exception:
+        logger.exception("task_maestra_domino: error obteniendo mesas activas")
+        mesas_activas = []
 
     for game_id in mesas_activas:
-        # Lanzamos la subtarea para cada mesa de forma asíncrona
-        procesar_mesa_individual.delay(game_id)
-    
-    # También lanzamos la lógica de torneos
-    tournaments_active = Tournament.objects.filter(active=True).values_list('id', flat=True)
+        try:
+            procesar_logica_de_mesa(game_id)
+        except SoftTimeLimitExceeded:
+            # No tragarnos el límite de tiempo: dejar que Celery cierre la tarea.
+            raise
+        except Exception:
+            logger.exception("task_maestra_domino: error procesando mesa %s", game_id)
+
+    try:
+        tournaments_active = list(
+            Tournament.objects.filter(active=True).values_list('id', flat=True)
+        )
+    except Exception:
+        logger.exception("task_maestra_domino: error obteniendo torneos activos")
+        tournaments_active = []
+
     for tournament_id in tournaments_active:
-        task_logica_torneos.delay(tournament_id)
+        try:
+            automatic_tournament(tournament_id)
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception:
+            logger.exception("task_maestra_domino: error procesando torneo %s", tournament_id)
 
 @shared_task(name="procesar_mesa_individual", ignore_result=True)
 def procesar_mesa_individual(game_id):

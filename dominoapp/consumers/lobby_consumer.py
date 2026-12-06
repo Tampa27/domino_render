@@ -1,4 +1,4 @@
-import json, struct, logging
+import json, struct, logging, time
 from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.db import database_sync_to_async
 from datetime import datetime
@@ -24,6 +24,15 @@ MIN_AUDIO_DURATION_MS = 300           # <300 ms es click/ruido
 
 class LobbyConsumer(AsyncWebsocketConsumer):
     connected_players = {}  # Mapeo lobby -> set de usuarios conectados
+
+    # Anti fan-out: cada connect/disconnect reenviaba el conteo a TODOS los
+    # sockets del lobby (~141), y un `group_send` a ese grupo cuesta un ZRANGE
+    # de N canales + N ZADD/EXPIRE/ZCOUNT dentro del script Lua. Con
+    # reconexiones móviles eso se multiplica. Solo transmitimos si el total
+    # cambió y como máximo cada NOTIFY_MIN_INTERVAL_SECONDS.
+    NOTIFY_MIN_INTERVAL_SECONDS = 5.0
+    _last_notified_total = None
+    _last_notify_ts = 0.0
 
     def get_redis_key(self):
         return f"count_lobby"
@@ -61,7 +70,7 @@ class LobbyConsumer(AsyncWebsocketConsumer):
 
         # ---- 5. Notificar ----
         try:
-            await self.notify_connected_players_count()
+            await self.notify_connected_players_count(send_to_self=True)
         except Exception as error:
             logger.error(f"Error al notificar numero de players en el lobby.\n Error: {error}")
     
@@ -261,24 +270,46 @@ class LobbyConsumer(AsyncWebsocketConsumer):
             "d": {"mg": error_message}
         }))
 
-    async def notify_connected_players_count(self):
-        """Envía el conteo de jugadores al grupo"""
+    def _connected_players_total(self):
         lobby_count = len(self.connected_players.get("lobby", {}))
-
         # ✅ Obtener jugadores de todas las mesas
         games_count = GameConsumer.get_players_in_games()
-        
-        # Total de jugadores
-        total_players = lobby_count + games_count
-        
-        payload = {
+        return lobby_count + games_count
+
+    async def _connected_players_payload(self, total_players):
+        return {
             "a": WSActions.CONNECTED_PLAYERS,
             "cg": await async_get_count_lobby_up(),
             "d": {
-                "connected_players": total_players,                
+                "connected_players": total_players,
             }
         }
-        
+
+    async def notify_connected_players_count(self, send_to_self=False):
+        """
+        Envía el conteo de jugadores al grupo.
+
+        `send_to_self=True` (usado en connect): si el broadcast se omite por el
+        throttle, el socket recién conectado recibe igualmente el conteo actual,
+        para que el cliente no se quede sin el dato.
+        """
+        total_players = self._connected_players_total()
+        cls = type(self)
+        now = time.monotonic()
+
+        if (
+            total_players == cls._last_notified_total
+            or (now - cls._last_notify_ts) < cls.NOTIFY_MIN_INTERVAL_SECONDS
+        ):
+            if send_to_self:
+                payload = await self._connected_players_payload(total_players)
+                await self.send(text_data=json.dumps(payload))
+            return
+
+        cls._last_notified_total = total_players
+        cls._last_notify_ts = now
+        payload = await self._connected_players_payload(total_players)
+
         await self.channel_layer.group_send(
             self.room_group_name,
             {

@@ -72,19 +72,30 @@ if PRODUCTION:
         PRODUCTION_DATABASE_SETTINGS = dj_database_url.config(
             conn_max_age=0,
             conn_health_checks=True,
-            ssl_require=False  # ← IMPORTANTE: False para PgBouncer
+            ssl_require=False  # PgBouncer local: no SSL
         )
     else:
-        # Conexión directa a PostgreSQL (desarrollo, etc.)
+        # Conexion directa a PostgreSQL (desarrollo, etc.)
         PRODUCTION_DATABASE_SETTINGS = dj_database_url.config(
             conn_max_age=0,
             conn_health_checks=True,
             ssl_require=True  # SSL solo para conexiones remotas
         )
-    
+
+    # Keepalives detect dead TCP connections (DB restarts / network drops) so
+    # Django can recover instead of surfacing "server closed the connection unexpectedly".
+    PRODUCTION_DATABASE_SETTINGS.setdefault("OPTIONS", {})
+    PRODUCTION_DATABASE_SETTINGS["OPTIONS"].update({
+        "connect_timeout": 10,
+        "keepalives": 1,
+        "keepalives_idle": 30,
+        "keepalives_interval": 10,
+        "keepalives_count": 5,
+    })
+
     DATABASES["default"] = PRODUCTION_DATABASE_SETTINGS
-    
-    # ← AÑADE ESTA LÍNEA - REQUERIDO para PgBouncer
+
+    # Requerido para PgBouncer (transaction/session pooling): no server-side cursors.
     DISABLE_SERVER_SIDE_CURSORS = True
 
     CSRF_TRUSTED_ORIGINS = ['https://domino-club-fdc25b05dc8f.herokuapp.com']
@@ -311,7 +322,10 @@ CELERY_BEAT_SCHEDULE = {
     # Los movimientos deben ser rápidos para que el usuario no espere
     'ejecutar_movimiento_automatico': {
         'task': 'task_maestra_domino',
-        'schedule': 7.0, 
+        'schedule': 7.0,
+        # Si el worker está ocupado y el ciclo tarda más de 7 s, no acumular
+        # ejecuciones viejas: las que esperen más de 15 s se descartan.
+        'options': {'expires': 15},
     }
 }
 
