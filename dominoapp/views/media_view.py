@@ -3,7 +3,7 @@ from drf_spectacular.utils import extend_schema, extend_schema_field, inline_ser
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.serializers import CharField, FileField, IntegerField, URLField
+from rest_framework.serializers import BooleanField, CharField, FileField, IntegerField, URLField
 from rest_framework.views import APIView
 
 from dominoapp.services.media_service import MediaService
@@ -17,11 +17,13 @@ class AudioFileField(FileField):
 
 class AudioUploadView(APIView):
     """
-    Sube un audio a Supabase Storage y devuelve su URL.
+    Sube un audio a Supabase Storage y lo difunde por el WebSocket.
 
-    La APK debe subir el archivo por HTTP (multipart/form-data), nunca por el
-    WebSocket. Después envía la URL devuelta por el socket (`au`), de modo que
-    Redis solo transporta un JSON pequeño.
+    La APK sube el archivo por HTTP (multipart/form-data), nunca por el
+    WebSocket. Con `broadcast=true` (por defecto) el backend difunde el audio
+    directamente al grupo correspondiente (lobby, mesa o chat), así que la APK
+    NO debe volver a enviar la URL por el socket. Redis solo transporta un JSON
+    pequeño con la URL.
     """
 
     permission_classes = [IsAuthenticated]
@@ -31,11 +33,13 @@ class AudioUploadView(APIView):
         operation_id="media_upload_audio",
         summary="Subir un audio y obtener su URL",
         description=(
-            "Sube un archivo de audio a Supabase Storage y devuelve la URL pública. "
-            "El audio se envía por HTTP (multipart/form-data); por el WebSocket solo "
-            "debe enviarse la URL devuelta. `scope` indica el destino: `lobby` "
-            "(por defecto), `game` (requiere `scope_id` numérico) o `chat` "
-            "(requiere `scope_id` con el UUID del chat)."
+            "Sube un archivo de audio a Supabase Storage y, por defecto, lo difunde "
+            "directamente por el WebSocket del destino. `scope` indica el destino: "
+            "`lobby` (por defecto), `game` (requiere `scope_id` numérico) o `chat` "
+            "(requiere `scope_id` con el UUID del chat). Para `game` y `lobby` hay "
+            "que enviar `codec` y `duration_ms`; para `chat` se puede enviar "
+            "`message` y `reply_to`. Con `broadcast=false` solo se sube el archivo "
+            "y se devuelve la URL (la APK deberá enviarla por el socket)."
         ),
         request={
             "multipart/form-data": inline_serializer(
@@ -53,6 +57,29 @@ class AudioUploadView(APIView):
                         required=False,
                         help_text="ID de la mesa (game) o UUID del chat (chat).",
                     ),
+                    "broadcast": CharField(
+                        required=False,
+                        help_text=(
+                            "true (por defecto): el backend difunde el audio por el "
+                            "socket. false: solo sube y devuelve la URL."
+                        ),
+                    ),
+                    "codec": IntegerField(
+                        required=False,
+                        help_text="1=Opus, 2=AAC. Obligatorio para game/lobby si broadcast=true.",
+                    ),
+                    "duration_ms": IntegerField(
+                        required=False,
+                        help_text="Duración en ms (300–15000). Obligatorio para game/lobby si broadcast=true.",
+                    ),
+                    "message": CharField(
+                        required=False,
+                        help_text="Texto opcional que acompaña al audio (solo chat).",
+                    ),
+                    "reply_to": CharField(
+                        required=False,
+                        help_text="UUID del mensaje al que responde (solo chat).",
+                    ),
                 },
             )
         },
@@ -67,6 +94,8 @@ class AudioUploadView(APIView):
                             "url": URLField(),
                             "content_type": CharField(),
                             "size": IntegerField(),
+                            "scope": CharField(),
+                            "broadcast": BooleanField(),
                         },
                     ),
                 },
@@ -101,6 +130,13 @@ class AudioUploadView(APIView):
             ),
             409: inline_serializer(
                 name="Media Audio Upload Conflict",
+                fields={
+                    "status": CharField(default="error"),
+                    "message": CharField(),
+                },
+            ),
+            429: inline_serializer(
+                name="Media Audio Upload Too Many Requests",
                 fields={
                     "status": CharField(default="error"),
                     "message": CharField(),
