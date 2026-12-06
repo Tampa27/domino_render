@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime
 
 from django.db.models import Q
 from rest_framework import status
@@ -6,6 +7,16 @@ from rest_framework.response import Response
 
 from dominoapp.connectors.supabase_storage import AudioUploadError, upload_audio
 from dominoapp.models import ChatRoom, DominoGame, Player
+from dominoapp.services.chatroom_service import ChatRoomService
+from dominoapp.utils.constants import WSActions
+from dominoapp.utils.websocket_utils import (
+    check_audio_rate_limit,
+    get_count_and_up,
+    get_count_lobby_and_up,
+    mark_player_online,
+    send_ws_notification,
+    send_ws_to_lobby,
+)
 
 logger = logging.getLogger('django')
 
@@ -42,10 +53,23 @@ class MediaService:
         content_type = (upload.content_type or "").split(";")[0].strip().lower()
         scope = (request.data.get("scope") or "lobby").strip().lower()
         scope_id = request.data.get("scope_id")
+        broadcast = MediaService._as_bool(request.data.get("broadcast"), default=True)
 
         effective_scope, error_response = MediaService._resolve_scope(player, scope, scope_id)
         if error_response is not None:
             return error_response
+
+        # El límite se aplica antes de subir para no gastar Storage.
+        if broadcast and scope in ("game", "lobby"):
+            scope_key = str(effective_scope) if scope == "game" else "lobby"
+            if not check_audio_rate_limit(scope_key, player.id):
+                return Response(
+                    {
+                        "status": "error",
+                        "message": "Espera unos segundos antes de enviar otro audio",
+                    },
+                    status=status.HTTP_429_TOO_MANY_REQUESTS,
+                )
 
         try:
             audio_url = upload_audio(
@@ -70,6 +94,23 @@ class MediaService:
                 status=status.HTTP_409_CONFLICT,
             )
 
+        broadcast_ok = True
+        if broadcast:
+            broadcast_ok, broadcast_error = MediaService._broadcast_audio(
+                request, player, scope, effective_scope, audio_url
+            )
+            if not broadcast_ok:
+                # El archivo ya está subido: devolvemos la URL para que el
+                # cliente pueda reintentar el mensaje sin volver a subirlo.
+                return Response(
+                    {
+                        "status": "error",
+                        "message": broadcast_error,
+                        "data": {"url": audio_url, "content_type": content_type},
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+
         return Response(
             {
                 "status": "success",
@@ -77,10 +118,73 @@ class MediaService:
                     "url": audio_url,
                     "content_type": content_type,
                     "size": upload.size,
+                    "scope": scope,
+                    "broadcast": broadcast and broadcast_ok,
                 },
             },
             status=status.HTTP_200_OK,
         )
+
+    @staticmethod
+    def _broadcast_audio(request, player, scope, scope_id, audio_url):
+        """
+        Difunde el audio por el grupo del WebSocket sin que la APK vuelva a
+        enviar la URL. Devuelve (ok, error_message).
+        """
+        try:
+            if scope == "lobby":
+                payload = {
+                    "a": WSActions.NEW_AUDIO_MESSAGE,   # "NAM"
+                    "cg": get_count_lobby_and_up(),
+                    "d": {
+                        "pn": player.name,
+                        "c": MediaService._get_int(request, "codec", "c"),
+                        "du": MediaService._get_int(request, "duration_ms", "du"),
+                        "ts": datetime.now().isoformat(),
+                        "au": audio_url,
+                    },
+                }
+                send_ws_to_lobby(payload=payload)
+                return True, None
+
+            if scope == "game":
+                # Mantiene viva la presencia del jugador aunque el audio
+                # llegue por HTTP y no por el WebSocket.
+                mark_player_online(scope_id, player.id)
+                payload = {
+                    "a": WSActions.NEW_AUDIO_MESSAGE,   # "NAM"
+                    "cg": get_count_and_up(scope_id),
+                    "d": {
+                        "p": player.id,
+                        "c": MediaService._get_int(request, "codec", "c"),
+                        "du": MediaService._get_int(request, "duration_ms", "du"),
+                        "ts": datetime.now().isoformat(),
+                        "au": audio_url,
+                    },
+                }
+                send_ws_notification(game_id=scope_id, payload=payload)
+                return True, None
+
+            # scope == "chat": se crea el mensaje y ChatRoomService difunde "NM".
+            chat_data = {"audio_url": audio_url}
+            message = (request.data.get("message") or "").strip()
+            if message:
+                chat_data["message"] = message
+            reply_to = request.data.get("reply_to")
+            if reply_to:
+                chat_data["reply_to"] = reply_to
+
+            _, error, _ = ChatRoomService.perfom_send_message(
+                player, scope_id, chat_data
+            )
+            if error:
+                return False, error
+            return True, None
+        except Exception as error:
+            logger.error(
+                f"Error difundiendo audio ({scope} {scope_id}): {error}", exc_info=True
+            )
+            return False, "No se pudo enviar el audio al chat."
 
     @staticmethod
     def _resolve_scope(player, scope, scope_id):
@@ -123,3 +227,20 @@ class MediaService:
                 status=status.HTTP_403_FORBIDDEN,
             )
         return game_id, None
+
+    @staticmethod
+    def _as_bool(value, default=True):
+        if value is None:
+            return default
+        return str(value).strip().lower() in ("1", "true", "yes", "si", "sí", "on")
+
+    @staticmethod
+    def _get_int(request, *names):
+        for name in names:
+            value = request.data.get(name)
+            if value not in (None, ""):
+                try:
+                    return int(value)
+                except (TypeError, ValueError):
+                    continue
+        return None

@@ -158,11 +158,13 @@ class LobbyConsumer(AsyncWebsocketConsumer):
 
     async def handle_audio_url(self, data):
         """
-        Difunde un audio ya subido por HTTP.
+        Compatibilidad: difunde un audio ya subido por HTTP.
 
-        La APK primero hace POST /media/audio/ y recibe la URL; luego manda por
-        el socket {type: "AM", au: "<url>", c: codec, du: duracion_ms}.
-        Así el audio nunca pasa por el WebSocket ni por Redis.
+        El flujo recomendado es POST /media/audio/ con `broadcast=true`: el
+        endpoint sube el archivo y difunde el `NAM` directamente. Este handler
+        queda para clientes antiguos que aún envían
+        {type: "AM", au: "<url>", c: codec, du: duracion_ms}. No uses ambos
+        caminos o el audio se difundirá dos veces.
         """
         try:
             if self.user is None or self.user.is_anonymous:
