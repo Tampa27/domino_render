@@ -11,7 +11,7 @@ from dominoapp.serializers import PlayerSerializer, PlayerLoginSerializer, \
 from dominoapp.services.player_service import PlayerService, PlayerRankinSerializer
 from dominoapp.views.request.players_request import PlayerRequest
 from drf_spectacular.utils import extend_schema, inline_serializer, OpenApiParameter
-from rest_framework.serializers import IntegerField, CharField, URLField
+from rest_framework.serializers import IntegerField, CharField, URLField, DateTimeField
 from dominoapp.utils.constants import ApiConstants
 
 
@@ -188,6 +188,76 @@ class PlayerView(viewsets.ModelViewSet):
     @action(detail=False, methods=["get"], url_path="config")
     def config(self, request, pk):        
         return PlayerService.process_conf(request)
+    
+    @extend_schema(
+            operation_id="player_last_game",
+            parameters=[
+                OpenApiParameter(
+                    name="table_no",
+                    type=int,
+                    required=True,
+                    description="Numero de mesa."
+                ),
+                OpenApiParameter(
+                    name="from_time",
+                    type=str,
+                    required=False,
+                    description="Fecha/hora inicial. Formatos: d-m-Y, d-m-Y H, d-m-Y H:M, d-m-Y H:M:S. Debe enviarse junto a to_time."
+                ),
+                OpenApiParameter(
+                    name="to_time",
+                    type=str,
+                    required=False,
+                    description="Fecha/hora final. Formatos: d-m-Y, d-m-Y H, d-m-Y H:M, d-m-Y H:M:S. Debe enviarse junto a from_time."
+                )
+            ],
+            request=None,
+            responses={
+                status.HTTP_200_OK: inline_serializer(
+                    name="Player Last Game",
+                    fields={
+                        "status": CharField(default="success"),
+                        "table_no": IntegerField(allow_null=True),
+                        "from_time": DateTimeField(allow_null=True),
+                        "to_time": DateTimeField(allow_null=True),
+                        "count": IntegerField(),
+                        "games": inline_serializer(
+                            name="Player Last Game Summary",
+                            fields={
+                                "game_id": IntegerField(allow_null=True),
+                                "game_session_id": CharField(allow_null=True),
+                                "table_no": IntegerField(allow_null=True),
+                                "first_move_time": DateTimeField(),
+                                "last_move_time": DateTimeField(),
+                                "moves_count": IntegerField(),
+                                "board_in_game": CharField(allow_null=True),
+                                "players_in_game": PlayerListSerializer(many=True),
+                                "first_move_player": PlayerListSerializer(allow_null=True)
+                            },
+                            many=True
+                        )
+                    },
+                ),
+                status.HTTP_404_NOT_FOUND: inline_serializer(
+                    name="Player Last Game Not Found",
+                    fields={
+                        "status": CharField(default="error"),
+                        "message": CharField()
+                    },
+                )
+            }
+    )
+    @action(detail=False, methods=["get"], url_path="last_game")
+    def last_game(self, request):
+        is_valid, message, status_response = PlayerRequest.validate_last_game(request)
+        
+        if not is_valid:
+            return Response(data ={
+                "status":'error',
+                "message": message
+            }, status = status_response)
+        
+        return PlayerService.process_last_game(request)
     
     def create(self, request):        
         is_valid, message, status_response = PlayerRequest.validate_create(request)

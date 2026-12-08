@@ -139,6 +139,7 @@ class TransactionPaymentMethod:
     PAYMENT_BY_PAYPAL = ("paypal", "pago por paypal")
     PAYMENT_BY_ZELLE = ("zelle", "pago por zelle")
     PAYMENT_BY_GOOGLE = ("google", "pago por google")
+    PAYMENT_BY_TRANSFERMOVIL = ("transfermovil", "pago por transfermovil")
     
 
     payment_choices = [
@@ -146,7 +147,8 @@ class TransactionPaymentMethod:
         PAYMENT_BY_TRANSFERENCIA,
         PAYMENT_BY_PAYPAL,
         PAYMENT_BY_ZELLE,
-        PAYMENT_BY_GOOGLE
+        PAYMENT_BY_GOOGLE,
+        PAYMENT_BY_TRANSFERMOVIL
     ]
 
 class TransactionTypes:
