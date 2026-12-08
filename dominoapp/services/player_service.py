@@ -1,5 +1,6 @@
 import os
 from urllib import request
+from datetime import datetime
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework import status
 from rest_framework.response import Response
@@ -12,14 +13,16 @@ from django.utils import timezone
 from django.shortcuts import redirect
 from datetime import datetime
 from fcm_django.models import FCMDevice
-from dominoapp.models import Player, DominoGame, BlockPlayer, AppVersion, ReferralPlayers, SummaryPlayer, Notification, Manager
+from dominoapp.models import Player, DominoGame, BlockPlayer, AppVersion, ReferralPlayers, SummaryPlayer, Notification, Manager, MoveRegister
 from dominoapp.serializers import PlayerSerializer, PlayerLoginSerializer, PlayerRankinSerializer, PlayerNotificationSerializer, \
-    PlayerRetrieveSerializer, PlayerConfigSerializer, PlayerPersonalRankinSerializer, Notification, Bank
+    PlayerRetrieveSerializer, PlayerConfigSerializer, PlayerPersonalRankinSerializer, PlayerListSerializer, Notification, Bank
 from dominoapp.connectors.google_verifier import GoogleTokenVerifier
 from dominoapp.connectors.huawei_verifier import HuaweiTokenVerifier
+from dominoapp.views.request.players_request import parse_filter_datetime
 from dominoapp.connectors.discord_connector import DiscordConnector
 from dominoapp.utils.constants import ApiConstants
 from dominoapp.utils.players_tools import get_device_hash
+from dominoapp.utils.move_register_utils import split_move_registers_by_game
 from dominoapp.utils.transactions import create_promotion_transactions
 from dominoapp.utils.fcm_message import FCMNOTIFICATION
 import logging
@@ -62,6 +65,99 @@ class PlayerService:
         serializer = PlayerConfigSerializer(player)
     
         return Response(serializer.data, status=status.HTTP_200_OK)
+    
+    @staticmethod
+    def process_last_game(request):
+        try:
+            player = Player.objects.get(user__id=request.user.id)
+        except Player.DoesNotExist:
+            return Response({"status":'error',"message":"Este player no se encuentra. Vuelva a actualizar."},status=status.HTTP_404_NOT_FOUND)
+        
+        table_no = request.query_params.get("table_no")
+        from_time = request.query_params.get("from_time")
+        to_time = request.query_params.get("to_time")
+        table_no = int(table_no) if table_no is not None else None
+
+        from_dt = parse_filter_datetime(from_time) if from_time else None
+        to_dt = parse_filter_datetime(to_time, end_of_day=True) if to_time else None
+
+        if from_dt and timezone.is_naive(from_dt):
+            from_dt = timezone.make_aware(from_dt, timezone.get_current_timezone())
+        if to_dt and timezone.is_naive(to_dt):
+            to_dt = timezone.make_aware(to_dt, timezone.get_current_timezone())
+
+        # Buscamos las jugadas del jugador en esa mesa y rango de fechas.
+        player_moves = MoveRegister.objects.filter(
+            players_in_game__id=player.id,
+            game__table_no=table_no
+        )
+
+        if from_dt and to_dt:
+            player_moves = player_moves.filter(time__gte=from_dt, time__lte=to_dt)
+
+        game_numbers = list(player_moves.values_list("game_number", flat=True).distinct())
+
+        if not game_numbers:
+            return Response({
+                "status":'error',
+                "message": "No se encontraron jugadas para este jugador en esa mesa en el rango indicado."
+            }, status=status.HTTP_404_NOT_FOUND)
+
+        # Traemos todos los movimientos de esos DominoGame para separar
+        # reinicios internos de la misma mesa.
+        moves = list(
+            MoveRegister.objects.filter(game_number__in=game_numbers)
+            .select_related("game", "player_move")
+            .prefetch_related("players_in_game")
+            .order_by("time", "id")
+        )
+
+        all_games = split_move_registers_by_game(moves)
+
+        games_data = []
+        for game in all_games:
+            game_moves_in_range = [move for move in game if from_dt <= move.time <= to_dt] if from_dt and to_dt else game
+            if not game_moves_in_range:
+                continue
+
+            # Solo devolvemos juegos donde el jugador realmente participo dentro del rango.
+            player_participated = any(player.id in {p.id for p in move.players_in_game.all()} for move in game_moves_in_range)
+            if not player_participated:
+                continue
+
+            first_move = game[0]
+            last_move = game[-1]
+            players_in_game = sorted(last_move.players_in_game.all(), key=lambda p: p.id)
+
+            games_data.append({
+                "game_id": last_move.game_number,
+                "game_session_id": str(last_move.game_session_id) if last_move.game_session_id else None,
+                "table_no": last_move.game.table_no if last_move.game_id else table_no,
+                "first_move_time": first_move.time,
+                "last_move_time": last_move.time,
+                "moves_count": len(game),
+                "board_in_game": last_move.board_in_game,
+                "players_in_game": PlayerListSerializer(players_in_game, many=True).data,
+                "first_move_player": PlayerListSerializer(first_move.player_move).data if first_move.player_move else None
+            })
+
+        if not games_data:
+            return Response({
+                "status":'error',
+                "message": "No se encontraron jugadas para este jugador en esa mesa en el rango indicado."
+            }, status=status.HTTP_404_NOT_FOUND)
+
+        # Mas reciente primero.
+        games_data = games_data[::-1]
+
+        return Response({
+            "status": "success",
+            "table_no": table_no,
+            "from_time": from_dt,
+            "to_time": to_dt,
+            "count": len(games_data),
+            "games": games_data,
+        }, status=status.HTTP_200_OK)
     
 
     @staticmethod

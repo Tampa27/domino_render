@@ -425,6 +425,7 @@ class DominoGame(models.Model):
     hours_active = models.IntegerField(default=0,null=True,blank=True)
     table_no = models.IntegerField(null=True, blank=True)
     tournament = models.ForeignKey(Tournament, related_name="game_in_tournament", on_delete=models.SET_NULL, null=True, blank=True)    
+    game_session_id = models.UUIDField(null=True, blank=True, db_index=True)
         
     def save(self, *args, **kwargs):
         if not self.table_no:
@@ -717,6 +718,7 @@ class MoveRegister(models.Model):
     time = models.DateTimeField(auto_now_add=True)
     play_automatic = models.BooleanField(default=False)
     transactions_list = models.ManyToManyField(to=Transaction, blank=True, related_name="transaction_for_movement")
+    game_session_id = models.UUIDField(null=True, blank=True, db_index=True)
 
 class ReferralPlayers(models.Model):
     referrer_player = models.ForeignKey(Player, on_delete=models.CASCADE, related_name="referral_player")

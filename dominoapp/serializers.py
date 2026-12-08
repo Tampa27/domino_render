@@ -1021,7 +1021,7 @@ class CreateMoveRegister(serializers.ModelSerializer):
 
     class Meta:
         model = MoveRegister
-        fields = ["game", "player_move", "tile_move", "players_in_game", "play_automatic"]
+        fields = ["game", "player_move", "tile_move", "players_in_game", "play_automatic", "game_session_id"]
 
     def create(self, validated_data):
         return self.__perform_creadit__(validated_data)
@@ -1036,6 +1036,7 @@ class CreateMoveRegister(serializers.ModelSerializer):
             raise("player_move is requirement")
 
         validated_data["game_number"] = game.id
+        validated_data["game_session_id"] = validated_data.get("game_session_id") or game.game_session_id
         validated_data["board_in_game"] = game.board if game.board != "" else None
         validated_data["board_left"] = game.leftValue if game.leftValue != -1 else None
         validated_data["board_right"] = game.rightValue if game.rightValue != -1 else None

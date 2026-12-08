@@ -4,6 +4,7 @@ from datetime import timedelta
 from django.db.utils import DatabaseError
 from django.db.models import F
 import random
+import uuid
 from django.db import transaction
 import logging, os
 from dominoapp.utils.constants import ApiConstants
@@ -93,12 +94,15 @@ def startGame1(game: DominoGame, players: list[Player]):
         shuffle(game, players)
         game.status = "ru"
         game.start_time = timezone.now()
+        # Identificador unico de esta partida iniciada (separa reinicios del mismo DominoGame).
+        game.game_session_id = uuid.uuid4()
         
         # 9. Guardar juego con todos los campos actualizados en una sola query
         game.save(update_fields=[
             'board', 'status', 'start_time', 'leftValue', 'rightValue',
             'lastTime1', 'lastTime2', 'lastTime3', 'lastTime4',
-            'next_player', 'starter', 'winner', 'scoreTeam1', 'scoreTeam2', 'rounds'
+            'next_player', 'starter', 'winner', 'scoreTeam1', 'scoreTeam2', 'rounds',
+            'game_session_id'
         ])
 
         # 10. Actualizar estadísticas del banco de forma asíncrona
@@ -146,13 +150,16 @@ def movement(game: DominoGame, player: Player, players: list[Player], tile: str,
     bank_data = {'game_coins': 0}
     player_data_list = [{'id': p.id, 'summary_fields': {}, 'transaction': None} for p in players]
     
-    # Datos para el MoveRegister (que ahora será asíncrono)
+    # Datos para el MoveRegister (que ahora será asíncrono).
+    # Se captura el session_id en el momento del movimiento para no mezclarlo
+    # si la mesa se reinicia antes de que Celery procese la tarea.
     move_data = {
         'game_id': game.id,
         'player_id': player.id,
         'tile': tile,
         'automatic': automatic,
-        'players_id': [p.id for p in players]
+        'players_id': [p.id for p in players],
+        'game_session_id': str(game.game_session_id) if game.game_session_id else None
     }
 
     if not passTile:

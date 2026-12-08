@@ -9,6 +9,7 @@ from dominoapp.models import Transaction
 from dominoapp.views.request.payments_request import PaymentRequest
 from dominoapp.views.filters.payment_filter import PaymentSearchFilter
 from dominoapp.services.payments_service import PaymentService
+from dominoapp.services.transfermovil_service import TransfermovilService
 from dominoapp.serializers import ListTransactionsSerializer, ListTransactionsAdminSerializer, PackageCoinsSerializer
 from dominoapp.utils.request_permitions import IsSuperAdminUser
 from drf_spectacular.utils import extend_schema, inline_serializer
@@ -601,6 +602,78 @@ class PaymentView(viewsets.GenericViewSet, mixins.ListModelMixin):
             }, status = status_response)
         
         return PaymentService.process_paypal_capture(request)
+    
+    @extend_schema(
+            operation_id="payments_transfermovil_create",
+            request = {
+                "application/json": inline_serializer(
+                    name="Payments Transfermovil Create Request",
+                    fields={
+                        "amount" : IntegerField(required=False),
+                        "package_id": IntegerField(required=False)
+                    }
+                )
+            },
+            responses={
+            200: inline_serializer(
+                name="Payments Transfermovil Create Response",
+                fields={
+                    "status": CharField(default="success"),
+                    "reference": CharField(),
+                    },
+            ),
+            502: inline_serializer(
+                name="Payments Transfermovil Create Response Error",
+                fields={
+                    "status": CharField(default="error"),
+                    "message": CharField()
+                    },
+            ),
+            
+        }
+    )
+    @action(detail=False, methods=["post"])
+    def transfermovil(self, request, pk = None):
+
+        is_valid, message, status_response = PaymentRequest.validate_payments_create(request)
+
+        if not is_valid:
+            return Response(data ={
+                "status":'error',
+                "message": message
+            }, status = status_response)
+
+        return TransfermovilService.create_payment(request)
+
+    @extend_schema(
+            operation_id="payments_transfermovil_status",
+            responses={
+            200: inline_serializer(
+                name="Payments Transfermovil Status Response",
+                fields={
+                    "status": CharField(default="success"),
+                    "reference": CharField(),
+                    "payment_status": CharField(),
+                    "amount": CharField(),
+                    "currency": CharField(),
+                    },
+            ),
+            404: inline_serializer(
+                name="Payments Transfermovil Status Response Error",
+                fields={
+                    "status": CharField(default="error"),
+                    "message": CharField()
+                    },
+            ),
+        }
+    )
+    @action(detail=False, methods=["get"], url_path="transfermovil-status")
+    def transfermovil_status(self, request, pk = None):
+
+        return TransfermovilService.get_status(
+            request,
+            request.query_params.get("reference", ""),
+        )
     
     @action(detail=False, methods=["post"])
     def send_test_message(self, request):
