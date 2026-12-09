@@ -2,6 +2,7 @@
 
 from django.db import migrations, models
 from django.db.models import OuterRef, Subquery
+from django.db.models.functions import Coalesce
 
 def backfill_transaction_last_status(apps, schema_editor):
     Transaction = apps.get_model('dominoapp', 'Transaction')
@@ -15,9 +16,9 @@ def backfill_transaction_last_status(apps, schema_editor):
         .values('status')[:1]
     )
 
-    # Actualiza en bloque. En Postgres esto es un solo UPDATE ... FROM.
+     # ✅ COALESCE: si no hay status, usa 'p'
     Transaction.objects.update(
-        last_status=Subquery(latest_status_sq)
+        last_status=Coalesce(Subquery(latest_status_sq), models.Value('p'))
     )
 
     # Las que quedaron NULL (sin status) → default 'p'
@@ -35,7 +36,10 @@ def backfill_payment_last_status(apps, schema_editor):
         .values('status')[:1]
     )
 
-    Payment.objects.update(last_status=Subquery(latest_status_sq))
+     # ✅ COALESCE: si no hay status, usa 'pending'
+    Payment.objects.update(
+        last_status=Coalesce(Subquery(latest_status_sq), models.Value('pending'))
+    )
     Payment.objects.filter(last_status__isnull=True).update(last_status='pending')
 
 
