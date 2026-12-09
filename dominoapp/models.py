@@ -1,5 +1,5 @@
 from django.db import models
-from django.db.models import Q, Subquery, OuterRef, Sum
+from django.db.models import Q
 from django.core.validators import RegexValidator
 from django.contrib.auth.models import User
 from django.contrib.contenttypes.fields import GenericForeignKey
@@ -78,22 +78,14 @@ class Player(models.Model):
     @property
     def have_recharge(self):
         return Transaction.objects.filter(
-                to_user__id=self.id, type='rl'
-            ).annotate(
-                latest_status_name=Subquery(
-                    Status_Transaction.objects.filter(status_transaction=OuterRef('pk')
-            ).order_by('-created_at').values('status')[:1])
-            ).filter(latest_status_name='cp').exists()
+            to_user__id=self.id, type='rl', last_status='cp'
+        ).exists()
     
     @property
     def earned_game(self):
         return Transaction.objects.filter(
-                to_user__id=self.id, type='gm'
-            ).annotate(
-                latest_status_name=Subquery(
-                    Status_Transaction.objects.filter(status_transaction=OuterRef('pk')
-            ).order_by('-created_at').values('status')[:1])
-            ).filter(latest_status_name='cp').exists()
+            to_user__id=self.id, type='gm', last_status='cp'
+        ).exists()
         
     @property
     def play_tournament(self):
@@ -617,6 +609,7 @@ class Transaction(models.Model):
     amount = models.DecimalField(default=0, decimal_places=2, max_digits= 9)
     time = models.DateTimeField(auto_now_add=True)
     status_list = models.ManyToManyField(to=Status_Transaction, blank=True, related_name="status_transaction")
+    last_status = models.CharField(max_length=32, choices=TransactionStatus.transaction_choices, default="p")
     type = models.CharField(max_length=15,choices=TransactionTypes.transaction_type,blank=True, null=True)
     game = models.ForeignKey(DominoGame, related_name="game_transaction",on_delete=models.SET_NULL, null=True, blank=True)
     admin = models.ForeignKey(Player, related_name="admin_user", blank=True, null=True, on_delete=models.PROTECT)
@@ -627,10 +620,12 @@ class Transaction(models.Model):
     bank_account = models.ForeignKey(BankAccount, related_name="bank_account_transaction", on_delete=models.SET_NULL, null=True, blank=True)
     reward = models.ForeignKey(PlayerReward, related_name="reward_transaction", on_delete=models.SET_NULL, null=True, blank=True)
 
-    @property
-    def get_status(self):
-        last_status = self.status_list.all().order_by('-created_at').first()
-        return last_status.status if last_status else 'p'
+    class Meta:
+        indexes = [
+            models.Index(fields=['-time'], name='idx_txn_time_desc'),
+            models.Index(fields=['time', 'type'], name='idx_txn_time_type'),
+            models.Index(fields=['last_status', '-time'], name='idx_txn_status_time'),
+        ]
 
 class CurrencyRate(models.Model):
     code = models.CharField(max_length=20)
@@ -654,6 +649,7 @@ class Payment(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, unique=True, db_index=True)
     external_id = models.CharField(max_length=50, null=True, blank=True, db_index=True)
     status_list = models.ManyToManyField(to=Status_Payment, blank=True, related_name="status_payment")
+    last_status = models.CharField(max_length=32,choices=PaymentStatus.payment_choices,default="pending")
     transaction = models.ForeignKey(Transaction, related_name="transaction_payment", on_delete=models.SET_NULL, blank=True, null= True)
     user = models.ForeignKey(Player,related_name="payer_payment",on_delete=models.PROTECT)
     amount = models.DecimalField(default=0, decimal_places=2, max_digits= 9)
@@ -662,10 +658,12 @@ class Payment(models.Model):
     paid_time = models.DateTimeField(blank=True, null=True)
     currency = models.CharField(max_length=4,choices=PaymentCURRENCY.currency_choices,default="CUP")
 
-    @property
-    def get_status(self):
-        last_status = self.status_list.all().order_by('-created_at').first()
-        return last_status.status if last_status else 'pending'
+    class Meta:
+        indexes = [
+            models.Index(fields=['last_status', '-paid_time'], name='idx_payment_status_paid'),
+            models.Index(fields=['-created_at'], name='idx_payment_created_desc'),
+            models.Index(fields=['-paid_time'], name='idx_payment_paid_desc')
+        ]
  
 class Marketing(models.Model):
     user = models.ForeignKey(Player, on_delete=models.CASCADE, related_name="user_creator")

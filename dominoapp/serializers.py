@@ -1059,7 +1059,7 @@ class ListTransactionsSerializer(serializers.ModelSerializer):
     admin = PlayerListSerializer()
     
     def get_status(self, obj: Transaction) -> str:
-        return obj.get_status
+        return obj.last_status
     
     def get_user(self, obj: Transaction) -> dict:
         if obj.from_user is not None:
@@ -1100,7 +1100,7 @@ class ListTransactionsAdminSerializer(serializers.ModelSerializer):
     phone = serializers.SerializerMethodField()
     
     def get_status(self, obj: Transaction) -> str:
-        return obj.get_status
+        return obj.last_status
     
     def get_user(self, obj: Transaction) -> dict:
         if obj.from_user is not None:

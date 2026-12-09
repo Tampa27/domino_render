@@ -4,7 +4,7 @@ import logging, os, base64
 from dominoapp.models import DominoGame, Tournament, Player, SummaryPlayer, Bank, Notification, Transaction, \
     Status_Transaction
 from django.db import transaction
-from django.db.models import F, Sum, Count, Q, OuterRef, Subquery, FloatField
+from django.db.models import F, Sum, Count, Q, FloatField
 from django.db.models.functions import Coalesce, TruncDate
 from django.utils.timezone import now
 from datetime import datetime, date, timedelta
@@ -428,7 +428,7 @@ def _build_transaction_queryset(filters: dict):
     Reconstruye el queryset aplicando los mismos filtros que el admin:
     - game, type, admin_id: Exact
     - time__date__gte, time__date__lt: DateGte / DateLt
-    - status: anota latest_status_name y filtra por él
+    - status: filtra por last_status
     - search: Q OR sobre from_user__alias, to_user__alias, from_user__email, to_user__email
     """
     qs = Transaction.objects.all()
@@ -459,20 +459,12 @@ def _build_transaction_queryset(filters: dict):
             Q(to_user__email__icontains=s)
         )
 
-    # Status: anotar y filtrar (igual que StatusFilter del admin)
-    qs = qs.annotate(
-        latest_status_name=Subquery(
-            Status_Transaction.objects
-            .filter(status_transaction=OuterRef('pk'))
-            .order_by('-created_at')
-            .values('status')[:1]
-        )
-    )
+    # Status: usar el campo denormalizado last_status
     # Si no se especifica status, forzar 'cp' (comportamiento original)
     if filters.get("status"):
-        qs = qs.filter(latest_status_name=filters["status"])
+        qs = qs.filter(last_status=filters["status"])
     else:
-        qs = qs.filter(latest_status_name="cp")
+        qs = qs.filter(last_status="cp")
 
     # Excluir type='pro' (igual que tu vista original)
     qs = qs.exclude(type__in=['pro'])
