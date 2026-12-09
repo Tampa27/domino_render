@@ -1,4 +1,6 @@
 import logging
+import os
+import re
 from decimal import Decimal, InvalidOperation
 
 import shortuuid
@@ -74,6 +76,35 @@ class TransfermovilService:
         amount = amount.quantize(Decimal('0.01'))
         currency = 'CUP'
 
+        # Validez de la orden en Transfermovil, en segundos (manual):
+        # 0 = sin limite, 600 = 10 minutos. Prioridad:
+        #   1) valid_time en la peticion, 2) TRANSFERMOVIL_VALID_TIME,
+        #   3) si no hay ninguno, el relay usa su TM_VALID_TIME.
+        valid_time = None
+        valid_time_raw = request.data.get('valid_time', None)
+        if valid_time_raw in (None, ''):
+            valid_time_raw = os.environ.get('TRANSFERMOVIL_VALID_TIME', '').strip()
+
+        if valid_time_raw not in (None, ''):
+            try:
+                if isinstance(valid_time_raw, bool):
+                    raise ValueError('booleano')
+                valid_time = int(valid_time_raw)
+            except (TypeError, ValueError):
+                valid_time = -1
+
+            if valid_time < 0 or valid_time > 86400:
+                return Response(
+                    data={
+                        'status': 'error',
+                        'message': (
+                            'valid_time debe estar entre 0 y 86400 segundos '
+                            '(600 = 10 minutos).'
+                        ),
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
         reference = shortuuid.uuid()
         transaction_obj = create_reload_transactions(
             to_user=player,
@@ -103,8 +134,8 @@ class TransfermovilService:
             reference=reference,
             amount=amount,
             currency=currency,
-            phone=player.phone,
             description=f'Domino Club - Recarga {amount} {currency}',
+            valid_time=valid_time,
         )
 
         if error:
@@ -114,11 +145,21 @@ class TransfermovilService:
             )
             return error
 
+        # Al frontend solo le enviamos lo necesario para lanzar el pago:
+        # el QR, el deep link, el monto y la moneda. El external_id, order_id,
+        # telefono, source, etc. se quedan en el servidor.
+        relay_payment = relay_data.get('payment') or {}
+
         return Response(
             data={
                 'status': 'success',
                 'reference': reference,
-                'payment': relay_data.get('payment', relay_data),
+                'payment': {
+                    'qr': relay_payment.get('qr_payload') or relay_payment.get('qr') or '',
+                    'url': relay_payment.get('deep_link') or '',
+                    'amount': relay_payment.get('amount') or str(amount),
+                    'currency': relay_payment.get('currency') or currency,
+                },
             },
             status=status.HTTP_200_OK,
         )
