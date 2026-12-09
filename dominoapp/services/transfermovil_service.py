@@ -155,7 +155,7 @@ class TransfermovilService:
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        payment_status = payment.get_status
+        payment_status = payment.last_status
 
         if payment_status == 'pending':
             relay_data, error = TransfermovilConnector.get_status(reference)
@@ -167,7 +167,7 @@ class TransfermovilService:
                         'status': remote_status,
                     })
                     payment.refresh_from_db()
-                    payment_status = payment.get_status
+                    payment_status = payment.last_status
 
         return Response(
             data={
@@ -207,7 +207,7 @@ class TransfermovilService:
                     status=status.HTTP_404_NOT_FOUND,
                 )
 
-            current_status = payment.get_status
+            current_status = payment.last_status
 
             if current_status == 'paid':
                 return Response(
@@ -252,7 +252,7 @@ class TransfermovilService:
                 payment.transaction = transaction_obj
                 payment.save(update_fields=['transaction'])
 
-            if transaction_obj.get_status != 'cp':
+            if transaction_obj.last_status != 'cp':
                 transaction_obj.status_list.add(
                     Status_Transaction.objects.create(status='cp')
                 )

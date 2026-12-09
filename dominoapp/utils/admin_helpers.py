@@ -51,7 +51,7 @@ class AdminHelpers:
             except ValueError:
                 logger.warning(f"to_date inválido: {to_date}")
 
-        # StatusFilter: ?status=cp → se aplica como latest_status_name=...
+        # StatusFilter: ?status=cp -> se filtra por last_status
         status = request.GET.get("status")
         if status:
             filters["status"] = status

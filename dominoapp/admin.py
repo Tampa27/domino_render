@@ -2,9 +2,8 @@ from django.contrib import admin
 from django import forms
 from django.urls import reverse
 from django.utils.html import format_html
-from django.db.models import Subquery, OuterRef, Prefetch
 from django_admin_listfilter_dropdown.filters import SimpleListFilter
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, time
 from django.utils import timezone
 from dateutil.relativedelta import relativedelta
 from dominoapp.models import Player, Bank, RulesGame, DominoGame, Tournament, Transaction, Marketing, BlockPlayer, \
@@ -321,11 +320,7 @@ class StatusFilter(SimpleListFilter):
     def queryset(self, request, queryset):
         status = self.value()
         if status:
-            return queryset.annotate(
-                latest_status_name=Subquery(
-                    Status_Transaction.objects.filter(status_transaction=OuterRef('pk')
-            ).order_by('-created_at').values('status')[:1])
-            ).filter(latest_status_name=status)
+            return queryset.filter(last_status=status)
         return queryset
 
 class FromTimeFilter(SimpleListFilter):
@@ -368,9 +363,9 @@ class FromTimeFilter(SimpleListFilter):
         value = self.value()        
         if not value:
             return queryset
-        date = datetime.strptime(value, "%d/%m/%Y")
-        result = queryset.filter(time__date__gte=date)
-        return result
+        date = datetime.strptime(value, "%d/%m/%Y").date()
+        start = timezone.make_aware(datetime.combine(date, time.min))
+        return queryset.filter(time__gte=start)   # ✅ usa índice
  
 class ToTimeFilter(SimpleListFilter):
     title = "to_date"
@@ -408,8 +403,9 @@ class ToTimeFilter(SimpleListFilter):
         value = self.value()        
         if not value:
             return queryset
-        date = datetime.strptime(value, "%d/%m/%Y")
-        return queryset.filter(time__date__lt=date)
+        date = datetime.strptime(value, "%d/%m/%Y").date()
+        end = timezone.make_aware(datetime.combine(date, time.min))
+        return queryset.filter(time__lt=end)      # ✅ usa índice
 
 class TransactionAdmin(admin.ModelAdmin):
     class TransactionForm(forms.ModelForm):
@@ -451,16 +447,12 @@ class TransactionAdmin(admin.ModelAdmin):
         return (
             super().get_queryset(request)
             .select_related('from_user', 'to_user', 'game', 'admin', 'bank_account', 'reward')
-            .prefetch_related(
-                Prefetch('status_list', queryset=Status_Transaction.objects.order_by('-created_at'))
-            )
         )
 
     def status(self, obj):
-        statuses = obj.status_list.all()
-        if not statuses:
-            return "----"
-        return statuses[0].status
+        return obj.last_status   # ✅ campo directo, sin query
+    status.admin_order_field = 'last_status'
+    status.short_description = 'status'
 
 class PaymentAdmin(admin.ModelAdmin):
     list_display = [
@@ -478,7 +470,7 @@ class PaymentAdmin(admin.ModelAdmin):
         "created_at",
         "paid_time"
     ]
-    ordering = ["-paid_time", "-created_at"]
+    ordering = ["-created_at", "-paid_time"]
     search_fields = ["user__alias", "user__email", "external_id", "transaction__id"]
     actions = []
     show_full_result_count = False
@@ -508,16 +500,11 @@ class PaymentAdmin(admin.ModelAdmin):
         return (
             super().get_queryset(request)
             .select_related("user", "transaction", "package_coins")
-            .prefetch_related(
-                Prefetch("status_list", queryset=Status_Payment.objects.order_by("-created_at"))
-            )
         )
 
     def status(self, obj):
-        statuses = obj.status_list.all()
-        if not statuses:
-            return None
-        return statuses[0].status
+        return obj.last_status
+    status.admin_order_field = 'last_status'
 
 
 class MarketingAdmin(admin.ModelAdmin):

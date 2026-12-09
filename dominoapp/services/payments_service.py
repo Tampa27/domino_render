@@ -4,7 +4,7 @@ import os
 import logging
 from rest_framework import status
 from rest_framework.response import Response
-from django.db.models import Q, Sum, OuterRef, Subquery
+from django.db.models import Q, Sum
 from django.http import HttpResponse
 from django.shortcuts import redirect
 from datetime import datetime, timedelta
@@ -44,12 +44,8 @@ class PaymentService:
             bank = Bank.objects.create()
 
         transaction = Transaction.objects.filter(
-            to_user__alias=request.data["alias"], type='rl'
-        ).annotate(
-            latest_status_name=Subquery(
-                Status_Transaction.objects.filter(status_transaction=OuterRef('pk')
-        ).order_by('-created_at').values('status')[:1])
-        ).filter(latest_status_name='p').order_by('-time').first()
+            to_user__alias=request.data["alias"], type='rl', last_status='p'
+        ).order_by('-time').first()
 
         try:
             admin = Player.objects.get(user__id = request.user.id)
@@ -202,12 +198,8 @@ class PaymentService:
         min_20 = datetime.now() - timedelta(minutes=20)
         
         transactions = Transaction.objects.filter(
-            to_user__id=player.id, type='rl'
-        ).annotate(
-            latest_status_name=Subquery(
-                Status_Transaction.objects.filter(status_transaction=OuterRef('pk')
-        ).order_by('-created_at').values('status')[:1])
-        ).filter(latest_status_name__in=['p', 'ip']).filter(time__gte = min_20).order_by("-time")
+            to_user__id=player.id, type='rl', last_status__in=['p', 'ip'], time__gte=min_20
+        ).order_by("-time")
         
         transactions_exist = transactions.exists()    
         
@@ -350,12 +342,8 @@ class PaymentService:
                 
         transaction = Transaction.objects.filter(
             from_user__alias=request.data["alias"], type='ex',
-            amount= int(request.data["coins"])
-        ).annotate(
-            latest_status_name=Subquery(
-                Status_Transaction.objects.filter(status_transaction=OuterRef('pk')
-        ).order_by('-created_at').values('status')[:1])
-        ).filter(latest_status_name='p').order_by('-time').first()
+            amount=int(request.data["coins"]), last_status='p'
+        ).order_by('-time').first()
         
         if admin is None or admin.user.is_superuser:
             player.earned_coins -= int(request.data["coins"])
@@ -485,12 +473,8 @@ class PaymentService:
         min_20 = datetime.now() - timedelta(minutes=20)
         transactions = Transaction.objects.filter(
             from_user__id=player.id, type='ex',
-            amount= int(request.data["coins"])
-        ).annotate(
-            latest_status_name=Subquery(
-                Status_Transaction.objects.filter(status_transaction=OuterRef('pk')
-        ).order_by('-created_at').values('status')[:1])
-        ).filter(latest_status_name__in=['p', 'ip']).filter(time__gte = min_20).order_by('-time')
+            amount=int(request.data["coins"]), last_status__in=['p', 'ip'], time__gte=min_20
+        ).order_by('-time')
         
         transactions_exist = transactions.exists()
         send_request = False
@@ -628,7 +612,7 @@ class PaymentService:
         except:
             return Response({'status': 'error', 'message': "Solicitud no encontrada"}, status=status.HTTP_404_NOT_FOUND) 
     
-        if transaction.get_status != "p" or transaction.type in ["gm","pro","tr"]:
+        if transaction.last_status != "p" or transaction.type in ["gm","pro","tr"]:
             return Response({'status': 'error', 'message': "Esta solicitud no esta disponible."}, status=status.HTTP_409_CONFLICT)
         
         if transaction.from_user and int(transaction.amount) > int(transaction.from_user.total_coins):
@@ -772,7 +756,7 @@ class PaymentService:
         except:
             return Response({'status': 'error', 'message': "Solicitud no encontrada"}, status=status.HTTP_404_NOT_FOUND) 
     
-        if transaction.get_status != "ip" or transaction.type in ["gm","pro","tr"]:
+        if transaction.last_status != "ip" or transaction.type in ["gm","pro","tr"]:
             return Response({'status': 'error', 'message': "Esta solicitud no esta disponible."}, status=status.HTTP_409_CONFLICT)
         
         if transaction.from_user and int(transaction.amount) > int(transaction.from_user.total_coins):
@@ -1021,7 +1005,7 @@ class PaymentService:
         except:
             return Response({'status': 'error', 'message': "Solicitud no encontrada"}, status=status.HTTP_404_NOT_FOUND) 
     
-        if transaction.get_status in ["cc", "cp"] or transaction.type in ["gm","pro","tr"] or (not request.user.is_staff and transaction.get_status == "ip"):
+        if transaction.last_status in ["cc", "cp"] or transaction.type in ["gm","pro","tr"] or (not request.user.is_staff and transaction.last_status == "ip"):
             return Response({'status': 'error', 'message': "Esta solicitud no esta disponible."}, status=status.HTTP_409_CONFLICT)
         
         try:
@@ -1185,11 +1169,9 @@ class PaymentService:
     
     @staticmethod
     def process_paypal_capture(request):
-        # check_payment = Payment.objects.filter(external_id= request.data["external_id"]).annotate(
-        #     latest_status_name=Subquery(
-        #         Status_Payment.objects.filter(status_payment=OuterRef('pk')
-        #             ).order_by('-created_at').values('status')[:1])
-        # ).filter(latest_status_name='pending').exists()
+        # check_payment = Payment.objects.filter(
+        #     external_id=request.data["external_id"], last_status='pending'
+        # ).exists()
         # if not check_payment:
         #     return Response(data = {
         #         "status": "error",
