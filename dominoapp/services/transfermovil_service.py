@@ -105,7 +105,7 @@ class TransfermovilService:
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-        reference = shortuuid.uuid()
+        reference = f"DC{shortuuid.random(length=8)}"
         transaction_obj = create_reload_transactions(
             to_user=player,
             amount=int(amount),
@@ -271,6 +271,10 @@ class TransfermovilService:
                     payment.status_list.add(
                         Status_Payment.objects.create(status='canceled')
                     )
+                    if payment.transaction is not None:
+                        payment.transaction.status_list.add(
+                            Status_Transaction.objects.create(status='cc')
+                        )
                 return Response(
                     data={'status': 'success', 'message': 'Pago cancelado.'},
                     status=status.HTTP_200_OK,
