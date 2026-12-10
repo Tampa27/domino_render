@@ -182,6 +182,35 @@ class PaymentService:
                          }, status=status.HTTP_200_OK)
     
     @staticmethod
+    def process_recharge_pay(request):
+        payment_method = request.data.get('paymentmethod', '')
+        has_active_admin = Player.objects.filter(
+            user__is_staff=True,
+            admin_active=True,
+        ).exists()
+
+        by_admin = has_active_admin or payment_method == 'saldo'
+        if by_admin:
+            return PaymentService.process_request_recharge(request)
+        else:
+            from dominoapp.services.transfermovil_service import TransfermovilService
+            request.data["valid_time"] = 60
+            request.data["amount"] = request.data.get('coins', 0)
+            response = TransfermovilService.create_payment(request)
+
+            if 200 <= response.status_code < 300:
+                return Response(
+                    data= {
+                        'status': 'success',
+                        'transaction_id': response.data["reference"],
+                        'tm_data': response.data["payment"]
+                    },
+                    status=status.HTTP_200_OK,
+                )
+            
+            return response
+        
+    @staticmethod
     def process_request_recharge(request):
         try:
             player = Player.objects.get(user__id=request.user.id)
@@ -205,7 +234,7 @@ class PaymentService:
         
         send_request = False
         if not transactions_exist:
-              
+                
             player.phone = request.data["phone"]
             player.save(update_fields=["phone"])
             
@@ -276,7 +305,7 @@ class PaymentService:
                 status=status.HTTP_200_OK)
 
         return Response({'status': 'error', "message":'Your request could not be processed. Please try again.'}, status=status.HTTP_409_CONFLICT)
-    
+        
     @staticmethod
     def process_promotions(request):
 

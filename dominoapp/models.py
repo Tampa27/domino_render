@@ -33,6 +33,7 @@ class Player(models.Model):
     send_delete_email = models.BooleanField(default=False)
     inactive_player = models.BooleanField(default=False)
     google_review = models.BooleanField(default=False,verbose_name="Google Review") ## Revisión de Google
+    admin_active = models.BooleanField(default=False)
     
     referral_code = ShortUUIDField(
         length=6, max_length=7,

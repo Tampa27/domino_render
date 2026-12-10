@@ -15,7 +15,8 @@ from datetime import datetime
 from fcm_django.models import FCMDevice
 from dominoapp.models import Player, DominoGame, BlockPlayer, AppVersion, ReferralPlayers, SummaryPlayer, Notification, Manager, MoveRegister
 from dominoapp.serializers import PlayerSerializer, PlayerLoginSerializer, PlayerRankinSerializer, PlayerNotificationSerializer, \
-    PlayerRetrieveSerializer, PlayerConfigSerializer, PlayerPersonalRankinSerializer, PlayerListSerializer, Notification, Bank
+        PlayerRetrieveSerializer, AdminConfigSerializer, PlayerConfigSerializer, PlayerPersonalRankinSerializer, PlayerListSerializer, \
+        Notification, Bank, AdminRetrieveSerializer
 from dominoapp.connectors.google_verifier import GoogleTokenVerifier
 from dominoapp.connectors.huawei_verifier import HuaweiTokenVerifier
 from dominoapp.views.request.players_request import parse_filter_datetime
@@ -40,6 +41,8 @@ class PlayerService:
             return Response({"status":'error',"message":"Este player no se encuentra. Vuelva a actualizar."},status=status.HTTP_404_NOT_FOUND)    
         
         serializer = PlayerRetrieveSerializer(player)
+        if player.user.is_superuser:
+            serializer = AdminRetrieveSerializer(player)
 
         game = DominoGame.objects.filter(
                 Q(player1__alias = player.alias)|
@@ -61,8 +64,10 @@ class PlayerService:
                 return Response({"status":'error',"message":"Este player esta bloqueado. Contacta a los administradores."},status=status.HTTP_401_UNAUTHORIZED)
         except:
             return Response({"status":'error',"message":"Este player no se encuentra. Vuelva a actualizar."},status=status.HTTP_404_NOT_FOUND)    
-        
+
         serializer = PlayerConfigSerializer(player)
+        if player.user.is_superuser:
+            serializer = AdminConfigSerializer(player)
     
         return Response(serializer.data, status=status.HTTP_200_OK)
     
@@ -158,8 +163,7 @@ class PlayerService:
             "count": len(games_data),
             "games": games_data,
         }, status=status.HTTP_200_OK)
-    
-
+ 
     @staticmethod
     def process_create(request):
         serializer = PlayerSerializer(data=request.data)  
