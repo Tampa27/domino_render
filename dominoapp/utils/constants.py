@@ -236,6 +236,7 @@ class FCMType(Enum):
 class Provider(Enum):
         GOOGLE = "google", "Google"
         WEB = "web", "Web"
+        CUBA = "cuba", "Cuba"
 
 class ApiConstants:
     DEFAULT_CURRENCY = 'cup'

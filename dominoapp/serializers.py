@@ -51,6 +51,7 @@ class PlayerSerializer(serializers.ModelSerializer):
     send_in_pair_notifications = serializers.BooleanField()
     send_invitation_notifications = serializers.BooleanField()
     unread_notification = serializers.SerializerMethodField(read_only = True)
+    admin_active = serializers.BooleanField()
     
     def get_coins(self, obj: Player) -> int:
         return obj.recharged_coins + obj.earned_coins
@@ -84,6 +85,7 @@ class PlayerSerializer(serializers.ModelSerializer):
         instance.send_game_notifications = validated_data.get('send_game_notifications', instance.send_game_notifications)
         instance.send_in_pair_notifications = validated_data.get('send_in_pair_notifications', instance.send_in_pair_notifications)
         instance.send_invitation_notifications = validated_data.get('send_invitation_notifications', instance.send_invitation_notifications)
+        instance.admin_active = validated_data.get('admin_active', instance.admin_active)
         instance.save()
         return instance     
 
@@ -215,12 +217,94 @@ class PlayerRetrieveSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Player
+        # fields = ('__all__')
+        exclude = ["admin_active"]
+
+class AdminRetrieveSerializer(serializers.ModelSerializer):
+    coins = serializers.SerializerMethodField(read_only = True)
+    unread_notification = serializers.SerializerMethodField(read_only = True)
+    tournaments_wins = serializers.SerializerMethodField()
+    is_manager = serializers.SerializerMethodField()
+    is_admin = serializers.SerializerMethodField()
+        
+    def get_is_manager(self, obj:Player) -> bool:
+        return True if (obj.user.is_staff or obj.user.is_superuser) else False
+    
+    def get_is_admin(self, obj:Player) -> bool:
+        return True if (obj.user.is_superuser) else False
+
+    def get_coins(self, obj: Player) -> int:
+        return obj.recharged_coins + obj.earned_coins
+
+    def get_unread_notification(self, obj: Player) -> int:
+        return Notification.objects.filter(player__id = obj.id, seen=False).count()
+    
+    def get_tournaments_wins(self, obj: Player) -> list[dict]:
+        # Subconsulta para victorias individuales
+        player_content_type = ContentType.objects.get_for_model(Player)
+        individual_wins = Q(
+            place_content_type=player_content_type,
+            first_place_object_id=obj.id
+        ) | Q(
+            place_content_type=player_content_type,
+            second_place_object_id=obj.id
+        ) | Q(
+            place_content_type=player_content_type,
+            third_place_object_id=obj.id
+        )
+        
+        # Subconsulta para victorias en pareja usando Exists
+        pair_content_type = ContentType.objects.get_for_model(Pair)
+        pair_wins = Q(
+            place_content_type=pair_content_type
+        ) & (
+            Q(
+                Exists(
+                    Pair.objects.filter(
+                        Q(player1__id=obj.id) | Q(player2__id=obj.id),
+                        id=OuterRef('first_place_object_id')
+                    )
+                )
+            ) |
+            Q(
+                Exists(
+                    Pair.objects.filter(
+                        Q(player1__id=obj.id) | Q(player2__id=obj.id),
+                        id=OuterRef('second_place_object_id')
+                    )
+                )
+            ) |
+            Q(
+                Exists(
+                    Pair.objects.filter(
+                        Q(player1__id=obj.id) | Q(player2__id=obj.id),
+                        id=OuterRef('third_place_object_id')
+                    )
+                )
+            )
+        )
+        
+        tournaments_wins = Tournament.objects.filter(
+            individual_wins | pair_wins
+        ).distinct()        
+        
+        serializer = TournamentWinSerializer(tournaments_wins, many=True)
+        serializer.context['player_request'] = obj
+        return serializer.data
+
+    class Meta:
+        model = Player
         fields = ('__all__')
 
 class PlayerConfigSerializer(serializers.ModelSerializer):
     class Meta:
         model = Player
         fields = ["id", "send_game_notifications", "send_in_pair_notifications", "send_invitation_notifications"]
+
+class AdminConfigSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Player
+        fields = ["id", "send_game_notifications", "send_in_pair_notifications", "send_invitation_notifications", "admin_active"]
 
 class PlayerRankinSerializer(serializers.ModelSerializer):
     coins = serializers.SerializerMethodField()

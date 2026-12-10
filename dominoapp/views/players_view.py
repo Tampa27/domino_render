@@ -6,8 +6,8 @@ from rest_framework.decorators import action
 from django.db.models import Q
 from dominoapp.models import Player, BlockPlayer, Manager
 from dominoapp.serializers import PlayerSerializer, PlayerLoginSerializer, \
-    PlayerNotificationSerializer, PlayerRetrieveSerializer, PlayerConfigSerializer, \
-    PlayerListSerializer, PlayerPersonalRankinSerializer
+    PlayerNotificationSerializer, PlayerListSerializer, PlayerRetrieveSerializer,\
+    PlayerPersonalRankinSerializer, AdminRetrieveSerializer, AdminConfigSerializer
 from dominoapp.services.player_service import PlayerService, PlayerRankinSerializer
 from dominoapp.views.request.players_request import PlayerRequest
 from drf_spectacular.utils import extend_schema, inline_serializer, OpenApiParameter
@@ -170,7 +170,7 @@ class PlayerView(viewsets.ModelViewSet):
                 name="Retrieve Player",
                 fields={
                     "status": CharField(default="success"),
-                    "player": PlayerRetrieveSerializer(),
+                    "player": AdminRetrieveSerializer(),
                     "game_id": IntegerField()
                     },
             ),
@@ -182,11 +182,11 @@ class PlayerView(viewsets.ModelViewSet):
     
     @extend_schema(
             responses={
-            200: PlayerConfigSerializer()
+            200: AdminConfigSerializer()
             },
     )
     @action(detail=False, methods=["get"], url_path="config")
-    def config(self, request, pk):        
+    def config(self, request):        
         return PlayerService.process_conf(request)
     
     @extend_schema(

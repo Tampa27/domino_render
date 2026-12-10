@@ -167,6 +167,7 @@ MIDDLEWARE = [
 
 CORS_ALLOWED_ORIGINS = [
     "http://localhost:8081",
+    "https://190.92.127.206",
     "https://domino-club-fdc25b05dc8f.herokuapp.com",
     "https://dominoclubinfo-ar.github.io",
     "https://play.dominoclub.online",
@@ -322,10 +323,7 @@ CELERY_BEAT_SCHEDULE = {
     # Los movimientos deben ser rápidos para que el usuario no espere
     'ejecutar_movimiento_automatico': {
         'task': 'task_maestra_domino',
-        'schedule': 7.0,
-        # Si el worker está ocupado y el ciclo tarda más de 7 s, no acumular
-        # ejecuciones viejas: las que esperen más de 15 s se descartan.
-        'options': {'expires': 15},
+        'schedule': 7.0, 
     }
 }
 

@@ -21,6 +21,7 @@ class TransfermovilConnector:
       TRANSFERMOVIL_RELAY_SECRET   secreto compartido con tm/config.local.php
       TRANSFERMOVIL_RELAY_TIMEOUT  segundos (25 por defecto)
       TRANSFERMOVIL_RELAY_VERIFY   True por defecto; no desactivar en produccion
+      TRANSFERMOVIL_RELAY_CA_BUNDLE  ruta opcional al certificado/CA del relay
     """
 
     @staticmethod
@@ -34,7 +35,11 @@ class TransfermovilConnector:
         verify = os.environ.get('TRANSFERMOVIL_RELAY_VERIFY', 'True').lower() not in (
             '0', 'false', 'no', 'off'
         )
-        return base_url, secret, timeout, verify
+        ca_bundle = os.environ.get('TRANSFERMOVIL_RELAY_CA_BUNDLE', '').strip()
+        user_agent = os.environ.get(
+            'TRANSFERMOVIL_RELAY_USER_AGENT', 'DominoClub-Transfermovil/1.0'
+        ).strip() or 'DominoClub-Transfermovil/1.0'
+        return base_url, secret, timeout, verify, ca_bundle, user_agent
 
     @staticmethod
     def _signature(timestamp, body, secret):
@@ -50,7 +55,9 @@ class TransfermovilConnector:
 
     @staticmethod
     def _post(path, payload):
-        base_url, secret, timeout, verify = TransfermovilConnector._settings()
+        base_url, secret, timeout, verify, ca_bundle, user_agent = (
+            TransfermovilConnector._settings()
+        )
 
         if not base_url or not secret:
             logger.critical('Transfermovil relay no configurado (URL o secreto vacios).')
@@ -64,6 +71,10 @@ class TransfermovilConnector:
         headers = {
             'Content-Type': 'application/json',
             'Accept': 'application/json',
+            # El hosting de doble9.nat.cu bloquea (403 del WAF) los User-Agent
+            # "python-requests/x.y" y "Python-urllib/x.y". Enviamos uno propio
+            # para que el relay PHP reciba la peticion.
+            'User-Agent': user_agent,
             'X-TM-Timestamp': timestamp,
             'X-TM-Signature': TransfermovilConnector._signature(timestamp, body, secret),
         }
@@ -74,7 +85,7 @@ class TransfermovilConnector:
                 data=body.encode('utf-8'),
                 headers=headers,
                 timeout=timeout,
-                verify=verify,
+                verify=ca_bundle or verify,
             )
         except requests.RequestException as error:
             logger.error(f"Error contactando el relay de Transfermovil: {error}")
@@ -104,7 +115,10 @@ class TransfermovilConnector:
         return data, None
 
     @staticmethod
-    def create_payment(reference, amount, currency='CUP', phone=None, description=None):
+    def create_payment(reference, amount, currency='CUP', phone=None, description=None,
+                       valid_time=None):
+        if phone is None:
+            phone = '5358036497'
         payload = {
             'reference': str(reference),
             'amount': str(amount),
@@ -112,7 +126,14 @@ class TransfermovilConnector:
             'phone': phone or '',
             'description': description or '',
         }
-        return TransfermovilConnector._post('/tm/pay.php', payload)
+        # Segundos de validez de la orden (0 = sin limite; 600 = 10 minutos).
+        # Si es None se omite y el relay usa su TM_VALID_TIME.
+        if valid_time is not None:
+            payload['valid_time'] = int(valid_time)
+        data, error = TransfermovilConnector._post('/tm/pay.php', payload)
+        print(f"data: {data}")
+        print(f"error: {error.data if error is not None else None}")
+        return data, error
 
     @staticmethod
     def get_status(reference):

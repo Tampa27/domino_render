@@ -12,8 +12,8 @@ from dominoapp.services.payments_service import PaymentService
 from dominoapp.services.transfermovil_service import TransfermovilService
 from dominoapp.serializers import ListTransactionsSerializer, ListTransactionsAdminSerializer, PackageCoinsSerializer
 from dominoapp.utils.request_permitions import IsSuperAdminUser
-from drf_spectacular.utils import extend_schema, inline_serializer
-from rest_framework.serializers import IntegerField, CharField
+from drf_spectacular.utils import extend_schema, inline_serializer, OpenApiParameter
+from rest_framework.serializers import IntegerField, CharField, JSONField
 
 class PaymentListPagination(PageNumberPagination):
     page_size = 3
@@ -205,6 +205,64 @@ class PaymentView(viewsets.GenericViewSet, mixins.ListModelMixin):
             }, status = status_response)
         
         return PaymentService.process_request_recharge(request)
+
+    @extend_schema(
+            operation_id="recharge_pay",
+            request = inline_serializer(
+                name="Payments Request Recharge-Pay",
+                fields={
+                    "coins" : IntegerField(required=True),
+                    "phone": CharField(required=True),
+                    "paymentmethod": CharField(required=False, help_text="saldo, transferencia")
+                }
+            ),
+            responses={
+            200: inline_serializer(
+                name="Payments Response Recharge-Pay",
+                fields={
+                    "status": CharField(default="success"),
+                    'transaction_id': CharField(max_length=6, min_length=6),
+                    "tm_data": inline_serializer(
+                        name="TM Parameters",
+                        fields={
+                            "qr": JSONField(),
+                            "url": CharField(),
+                            "amount": CharField(),
+                            "currency": CharField(),
+                        },
+                        required = False
+                    ) 
+                    },
+            ),
+            404: inline_serializer(
+                name="Error 404 Not Found",
+                fields={
+                    "status": CharField(default="error"),
+                    "message": CharField()
+                    },
+            ),
+            409: inline_serializer(
+                name="Error 409 Conflict",
+                fields={
+                    "status": CharField(default="error"),
+                    "message": CharField()
+                    },
+            )
+            
+        }
+    )
+    @action(detail=False, methods=["post"])
+    def recharge_pay(self, request, pk = None):
+
+        is_valid, message, status_response = PaymentRequest.validate_request_recharge(request)
+        
+        if not is_valid:
+            return Response(data ={
+                "status":'error',
+                "message": message
+            }, status = status_response)
+        
+        return PaymentService.process_recharge_pay(request)
     
     @extend_schema(
             operation_id="payments_promotion",
@@ -620,6 +678,15 @@ class PaymentView(viewsets.GenericViewSet, mixins.ListModelMixin):
                 fields={
                     "status": CharField(default="success"),
                     "reference": CharField(),
+                    "payment": inline_serializer(
+                        name="Payments Transfermovil Create Payment",
+                        fields={
+                            "qr": JSONField(),
+                            "url": CharField(),
+                            "amount": CharField(),
+                            "currency": CharField(),
+                        },
+                    ),
                     },
             ),
             502: inline_serializer(
@@ -647,6 +714,9 @@ class PaymentView(viewsets.GenericViewSet, mixins.ListModelMixin):
 
     @extend_schema(
             operation_id="payments_transfermovil_status",
+            parameters=[
+                OpenApiParameter(name= "reference", type=str, required=True)
+            ],
             responses={
             200: inline_serializer(
                 name="Payments Transfermovil Status Response",
