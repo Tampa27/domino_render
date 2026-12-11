@@ -208,7 +208,7 @@ class PaymentService:
                     status=status.HTTP_200_OK,
                 )
             
-            return response
+            return PaymentService.process_request_recharge(request)
         
     @staticmethod
     def process_request_recharge(request):
