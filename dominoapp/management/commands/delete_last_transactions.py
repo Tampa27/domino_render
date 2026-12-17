@@ -82,9 +82,9 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         # ------------------------------------------------------------------
-        # 1) Borrar transacciones de juego ('gm') con más de 1 semana
+        # 1) Borrar transacciones de juego ('gm') con más de 3 dias
         # ------------------------------------------------------------------
-        expired_time = now() - timedelta(weeks=1)
+        expired_time = now() - timedelta(days=3)
         qs_gm = Transaction.objects.filter(type='gm', time__lt=expired_time)
         tx, st = _delete_transactions_in_batches(qs_gm)
         self.stdout.write(f"[gm] Transacciones borradas: {tx}, status borrados: {st}")
@@ -110,6 +110,7 @@ class Command(BaseCommand):
         # ------------------------------------------------------------------
         expired_time = now() - timedelta(hours=24)
         qs_ip = Transaction.objects.filter(
+            type__in=['rl', 'ex'],
             time__lt=expired_time,
             last_status='ip',
         )
@@ -118,10 +119,60 @@ class Command(BaseCommand):
             self.stdout.write(f"[ip] Transacciones marcadas como 'cc': {marked}")
 
         # ------------------------------------------------------------------
+        # 2c) Marcar como canceladas ('cc') las transacciones de 'rw'
+        #     con status en ['p','ip'] con más de 1 semana
+        # ------------------------------------------------------------------
+        expired_time = now() - timedelta(weeks=1)
+        qs_rw = Transaction.objects.filter(
+            type = 'rw',
+            time__lt=expired_time,
+            last_status__in= ['p', 'ip'],
+        )
+        marked = _mark_transactions_as_cc(qs_rw)
+        if marked:
+            self.stdout.write(f"[ip] Transacciones marcadas como 'cc': {marked}")
+        # ------------------------------------------------------------------
         # 3) Borrar transacciones de status 'cc' con más de 48 horas
         # ------------------------------------------------------------------
         expired_time = now() - timedelta(hours=48)
-        qs_old = Transaction.objects.filter(time__lt=expired_time)
+        qs_old = Transaction.objects.filter(
+            time__lt=expired_time,
+            last_status='cc',
+            ).exclude(type='rw')
+        tx, st = _delete_transactions_in_batches(qs_old)
+        self.stdout.write(f"[old] Transacciones borradas: {tx}, status borrados: {st}")
+
+        # ------------------------------------------------------------------
+        # 3) Borrar transacciones 'rw' de status 'cc' con más de 8 dias
+        # ------------------------------------------------------------------
+        expired_time = now() - timedelta(weeks=1) - timedelta(days=1)
+        qs_old = Transaction.objects.filter(
+            type = 'rw',
+            time__lt=expired_time,
+            last_status='cc',
+            )
+        tx, st = _delete_transactions_in_batches(qs_old)
+        self.stdout.write(f"[old] Transacciones borradas: {tx}, status borrados: {st}")
+
+        # ------------------------------------------------------------------
+        # 3) Borrar transacciones 'pro_mov' con más de 45 dias
+        # ------------------------------------------------------------------
+        expired_time = now() - timedelta(days=45)
+        qs_old = Transaction.objects.filter(
+            type = 'pro_mov',
+            time__lt=expired_time,
+            )
+        tx, st = _delete_transactions_in_batches(qs_old)
+        self.stdout.write(f"[old] Transacciones borradas: {tx}, status borrados: {st}")
+
+        # ------------------------------------------------------------------
+        # 3) Borrar transacciones ['pro', 'pro_pair'] con más de 15 dias
+        # ------------------------------------------------------------------
+        expired_time = now() - timedelta(days=15)
+        qs_old = Transaction.objects.filter(
+            type__in = ['pro', 'pro_pair'],
+            time__lt=expired_time,
+            )
         tx, st = _delete_transactions_in_batches(qs_old)
         self.stdout.write(f"[old] Transacciones borradas: {tx}, status borrados: {st}")
 
