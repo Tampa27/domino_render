@@ -719,6 +719,11 @@ class MoveRegister(models.Model):
     transactions_list = models.ManyToManyField(to=Transaction, blank=True, related_name="transaction_for_movement")
     game_session_id = models.UUIDField(null=True, blank=True, db_index=True)
 
+    class Meta:
+        indexes = [
+            models.Index(fields=['time'], name='idx_move_time'),
+        ]
+
 class ReferralPlayers(models.Model):
     referrer_player = models.ForeignKey(Player, on_delete=models.CASCADE, related_name="referral_player")
     created_at = models.DateTimeField(auto_now_add=True)

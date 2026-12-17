@@ -1,5 +1,6 @@
 import os
 import django
+import time
 
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'domino.settings')
 django.setup()
@@ -10,7 +11,7 @@ from django.db import transaction as db_transaction
 from dominoapp.models import MoveRegister
 
 
-BATCH = 500
+BATCH = 2000
 
 
 class Command(BaseCommand):
@@ -19,7 +20,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         expired_time = now() - timedelta(days=2)
 
-        qs = MoveRegister.objects.filter(time__lt=expired_time)
+        qs = MoveRegister.objects.filter(time__lt=expired_time).order_by('id')
 
         total_deleted = 0
         while True:
@@ -30,5 +31,6 @@ class Command(BaseCommand):
                 deleted, _ = MoveRegister.objects.filter(id__in=ids).delete()
             total_deleted += deleted
             self.stdout.write(f"Lote eliminado: {deleted} (total: {total_deleted})")
+            time.sleep(0.1)
 
         self.stdout.write(f"MoveRegister eliminados: {total_deleted}")
