@@ -148,7 +148,8 @@ INSTALLED_APPS = [
     'storages',
     'fcm_django',
     'django_user_agents',
-    'corsheaders'
+    'corsheaders',
+    'django_dbconn_retry',
 ]
 
 MIDDLEWARE = [
