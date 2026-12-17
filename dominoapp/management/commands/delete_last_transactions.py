@@ -6,7 +6,6 @@ django.setup()
 from django.core.management.base import BaseCommand
 from django.utils.timezone import timedelta, now
 from django.db import transaction as db_transaction
-from django.db.models import OuterRef, Subquery
 from dominoapp.models import Transaction, Status_Transaction
 
 
@@ -39,6 +38,42 @@ def _delete_transactions_in_batches(qs, batch=BATCH):
     return total_tx, total_status
 
 
+def _mark_transactions_as_cc(qs, batch=BATCH):
+    """Crea un único Status_Transaction 'cc' y lo asocia en bloque a las transacciones del queryset."""
+    pending_ids = list(qs.values_list('id', flat=True))
+    if not pending_ids:
+        return 0
+
+    cc_status = Status_Transaction.objects.create(status='cc')
+
+    ThroughModel = Transaction.status_list.through
+    through_rows = [
+        ThroughModel(transaction_id=tx_id, status_transaction_id=cc_status.id)
+        for tx_id in pending_ids
+    ]
+    ThroughModel.objects.bulk_create(through_rows, batch_size=batch, ignore_conflicts=True)
+
+    # Actualizar también el campo desnormalizado last_status
+    Transaction.objects.filter(id__in=pending_ids).update(last_status='cc')
+
+    return len(pending_ids)
+
+def _delete_orphan_statuses(model, related_name, batch=BATCH):
+    total = 0
+    while True:
+        ids = list(
+            model.objects
+            .filter(**{f"{related_name}__isnull": True})
+            .values_list('id', flat=True)[:batch]
+        )
+        if not ids:
+            break
+        with db_transaction.atomic():
+            deleted, _ = model.objects.filter(id__in=ids).delete()
+            total += deleted
+        time.sleep(0.2)
+    return total
+
 class Command(BaseCommand):
     help = """
         Delete game transactions with time created greater than 1 week.
@@ -57,37 +92,38 @@ class Command(BaseCommand):
         # ------------------------------------------------------------------
         # 2) Marcar como canceladas ('cc') las transacciones 'rl' y 'ex'
         #    con más de 24h y último status 'p'
+        #    (optimizado usando el campo denormalizado last_status)
         # ------------------------------------------------------------------
         expired_time = now() - timedelta(hours=24)
-        qs_pending = (
-            Transaction.objects
-            .filter(type__in=['rl', 'ex'], time__lt=expired_time)
-            .annotate(latest_status_name=Subquery(
-                Status_Transaction.objects
-                .filter(status_transaction=OuterRef('pk'))
-                .order_by('-created_at')
-                .values('status')[:1]
-            ))
-            .filter(latest_status_name='p')
+        qs_pending = Transaction.objects.filter(
+            type__in=['rl', 'ex'],
+            time__lt=expired_time,
+            last_status='p',
         )
+        marked = _mark_transactions_as_cc(qs_pending)
+        if marked:
+            self.stdout.write(f"[rl/ex] Transacciones marcadas como 'cc': {marked}")
 
-        # Creamos un único Status_Transaction 'cc' y lo asociamos en bloque
-        # a todas las transacciones pendientes. OJO: Status_Transaction es un
-        # modelo sin relación inversa directa; para asociarlo en bloque hay que
-        # insertar en la tabla M2M. La forma más limpia es crear un status por
-        # transacción, pero eso son N INSERTs. Alternativa: crear un solo
-        # status y usar bulk_create en la tabla intermedia.
-        pending_ids = list(qs_pending.values_list('id', flat=True))
-        if pending_ids:
-            cc_status = Status_Transaction.objects.create(status='cc')
-            # Tabla M2M intermedia entre Transaction y Status_Transaction
-            ThroughModel = Transaction.status_list.through
-            through_rows = [
-                ThroughModel(transaction_id=tx_id, status_transaction_id=cc_status.id)
-                for tx_id in pending_ids
-            ]
-            ThroughModel.objects.bulk_create(through_rows, batch_size=BATCH, ignore_conflicts=True)
-            self.stdout.write(f"[rl/ex] Transacciones marcadas como 'cc': {len(pending_ids)}")
+        # ------------------------------------------------------------------
+        # 2b) Marcar como canceladas ('cc') las transacciones 'ip'
+        #     con más de 24h y último status 'ip'
+        # ------------------------------------------------------------------
+        expired_time = now() - timedelta(hours=24)
+        qs_ip = Transaction.objects.filter(
+            time__lt=expired_time,
+            last_status='ip',
+        )
+        marked = _mark_transactions_as_cc(qs_ip)
+        if marked:
+            self.stdout.write(f"[ip] Transacciones marcadas como 'cc': {marked}")
+
+        # ------------------------------------------------------------------
+        # 3) Borrar transacciones de status 'cc' con más de 48 horas
+        # ------------------------------------------------------------------
+        expired_time = now() - timedelta(hours=48)
+        qs_old = Transaction.objects.filter(time__lt=expired_time)
+        tx, st = _delete_transactions_in_batches(qs_old)
+        self.stdout.write(f"[old] Transacciones borradas: {tx}, status borrados: {st}")
 
         # ------------------------------------------------------------------
         # 3) Borrar transacciones con más de 12 semanas
@@ -96,5 +132,11 @@ class Command(BaseCommand):
         qs_old = Transaction.objects.filter(time__lt=expired_time)
         tx, st = _delete_transactions_in_batches(qs_old)
         self.stdout.write(f"[old] Transacciones borradas: {tx}, status borrados: {st}")
+
+        # ------------------------------------------------------------------
+        # 4) Borrar Status_Transaction huérfanos (sin transacción asociada)
+        # ------------------------------------------------------------------
+        st_tx = _delete_orphan_statuses(Status_Transaction, 'status_transaction')
+        self.stdout.write(f"[orphan] Status_Transaction borrados: {st_tx}")
 
         return
