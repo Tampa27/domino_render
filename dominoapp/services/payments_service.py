@@ -1270,7 +1270,7 @@ class PaymentService:
         if player.is_block:
             return Response(data={'status': 'error', "message":'El usuario esta bloqueado, contacta a los administradores.'}, status=status.HTTP_409_CONFLICT)
 
-        ## Validar que sea una vez al dia
+        ## Validar cuantas veces al dia
         valid, error = validate_promotion_movie(player)
         if not valid:
             return Response(
