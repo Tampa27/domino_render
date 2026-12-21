@@ -1,7 +1,8 @@
 import os, logging, math
-from datetime import datetime
+from datetime import datetime, time
 from dominoapp.models import Player, Transaction
 from django.utils import timezone
+from zoneinfo import ZoneInfo
 logger = logging.getLogger('django')
 
 def validate_tranfer(from_user: Player, to_user: Player, amount:int):
@@ -44,9 +45,30 @@ def validate_tranfer(from_user: Player, to_user: Player, amount:int):
     return True, None
 
 def validate_promotion_movie(player: Player):
-    now = timezone.now()
-    half_day = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    transactions_number = Transaction.objects.filter(to_user__id=player.id, type = "pro_mov", time__gte = half_day).count()
+    now_utc = timezone.now()  # UTC aware
+
+    # Zona horaria del jugador (con fallback seguro)
+    tz_name = getattr(player, "timezone", None) or "UTC"
+    try:
+        player_tz = ZoneInfo(tz_name)
+    except Exception as error:
+        logger.error(f"Zona horaria inválida para player {player.id}: {tz_name}. Error: {error}")
+        player_tz = ZoneInfo("UTC")
+
+    # 1) Ahora en la zona del jugador
+    now_local = now_utc.astimezone(player_tz)
+
+    # 2) Medianoche local del jugador (00:00:00 de hoy en su tz)
+    midnight_local = datetime.combine(now_local.date(), time.min, tzinfo=player_tz)
+
+    # 3) Convertir a UTC para comparar con la BD (que guarda UTC)
+    midnight_utc = midnight_local.astimezone(ZoneInfo("UTC"))
+
+    transactions_number = Transaction.objects.filter(
+        to_user__id=player.id,
+        type="pro_mov", 
+        time__gte=midnight_utc
+        ).count()
 
     try:
         MAX_PROMOTION_BY_DAY = int(os.getenv("MAX_PROMOTION_BY_DAY", 1))
@@ -57,15 +79,20 @@ def validate_promotion_movie(player: Player):
     if transactions_number >= MAX_PROMOTION_BY_DAY:
         return False, "Supero el número de Promociones permitidas en un día."
 
-    last_transaction = Transaction.objects.filter(to_user__id=player.id, type = "pro_mov").order_by("-time").first()
+    last_transaction = Transaction.objects.filter(
+        to_user__id=player.id, type="pro_mov"
+    ).order_by("-time").first()
+
     if last_transaction:
-        last_time = last_transaction.time
+        last_time = last_transaction.time  # UTC aware (auto_now_add => aware)
         try:
-            TIME_BETWEEN_PROMOTIONS = int(os.getenv("TIME_BETWEEN_PROMOTIONS", 10))           # Tiempo entre cada promoción en minutos
+            TIME_BETWEEN_PROMOTIONS = int(os.getenv("TIME_BETWEEN_PROMOTIONS", 10))
         except Exception as error:
-            logger.error(f"Error en la configuracion del TIMEPO entre PROMOCIONES. Error: {error}")
+            logger.error(f"Error en la configuracion del TIEMPO entre PROMOCIONES. Error: {error}")
             TIME_BETWEEN_PROMOTIONS = 10
-        if (now - last_time).total_seconds() < 60 * TIME_BETWEEN_PROMOTIONS:
+
+        # (now - last_time) funciona bien porque ambos son aware (UTC)
+        if (now_utc - last_time).total_seconds() < 60 * TIME_BETWEEN_PROMOTIONS:
             return False, f"Debes esperar {TIME_BETWEEN_PROMOTIONS} minutos para recibir otra promoción."
 
     return True, None

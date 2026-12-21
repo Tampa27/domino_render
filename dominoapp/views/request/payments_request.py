@@ -68,6 +68,12 @@ class PaymentRequest:
             status_response = status.HTTP_400_BAD_REQUEST
             return is_valid, message, status_response     
 
+        coins = request.data.get("coins", 0)
+        if int(coins) >= 1000000:
+            message = "El valor debe ser menor a 1000000"
+            status_response = status.HTTP_400_BAD_REQUEST
+            return False, message, status_response 
+
         return True, message, status_response
     
     @staticmethod
