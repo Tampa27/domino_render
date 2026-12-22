@@ -11,7 +11,7 @@ from django.db.models.functions import Coalesce
 from django.contrib.auth.models import User
 from django.utils import timezone
 from django.shortcuts import redirect
-from datetime import datetime
+from datetime import datetime, timedelta
 from fcm_django.models import FCMDevice
 from dominoapp.models import Player, DominoGame, BlockPlayer, AppVersion, ReferralPlayers, SummaryPlayer, Notification, Manager, MoveRegister
 from dominoapp.serializers import PlayerSerializer, PlayerLoginSerializer, PlayerRankinSerializer, PlayerNotificationSerializer, \
@@ -76,92 +76,77 @@ class PlayerService:
         try:
             player = Player.objects.get(user__id=request.user.id)
         except Player.DoesNotExist:
-            return Response({"status":'error',"message":"Este player no se encuentra. Vuelva a actualizar."},status=status.HTTP_404_NOT_FOUND)
+            return Response({"status": 'error', "message": "Este player no se encuentra. Vuelva a actualizar."}, status=status.HTTP_404_NOT_FOUND)
+
+        since = timezone.now() - timedelta(hours=12)
+
+        session_ids = list(
+            MoveRegister.objects.filter(player_move__id=player.id, time__gte=since)
+            .exclude(game_session_id__isnull=True)
+            .values_list("game_session_id", flat=True)
+            .distinct()
+        )
+        if not session_ids:
+            return Response({"status": 'error', "message": "No se encontraron jugadas..."}, status=status.HTTP_404_NOT_FOUND)
+
         
-        table_no = request.query_params.get("table_no")
-        from_time = request.query_params.get("from_time")
-        to_time = request.query_params.get("to_time")
-        table_no = int(table_no) if table_no is not None else None
+        # --- First y last por sesión (2 queries con Subquery) ---
+        base = MoveRegister.objects.filter(game_session_id__in=session_ids)
 
-        from_dt = parse_filter_datetime(from_time) if from_time else None
-        to_dt = parse_filter_datetime(to_time, end_of_day=True) if to_time else None
+        first_ids = base.filter(
+            game_session_id=OuterRef("game_session_id")
+        ).order_by("time", "id").values("id")[:1]
 
-        if from_dt and timezone.is_naive(from_dt):
-            from_dt = timezone.make_aware(from_dt, timezone.get_current_timezone())
-        if to_dt and timezone.is_naive(to_dt):
-            to_dt = timezone.make_aware(to_dt, timezone.get_current_timezone())
+        last_ids = base.filter(
+            game_session_id=OuterRef("game_session_id")
+        ).order_by("-time", "-id").values("id")[:1]
 
-        filters = Q(players_in_game__id=player.id)
-        if table_no is not None:
-            filters &= Q(table_no=table_no)
-        # Buscamos las jugadas del jugador en esa mesa y rango de fechas.
-        player_moves = MoveRegister.objects.filter(
-            filters
+        boundary = list(
+            base.filter(Q(id__in=Subquery(first_ids)) | Q(id__in=Subquery(last_ids)))
+            .select_related("player_move")
+            .only("id", "game_number", "table_no", "time", "game_session_id",
+                "board_in_game", "player_move__id", "player_move__alias")
         )
 
-        if from_dt and to_dt:
-            player_moves = player_moves.filter(time__gte=from_dt, time__lte=to_dt)
+        # Separar first y last por sesión
+        first_by_session = {}
+        last_by_session = {}
+        for m in boundary:
+            sid = m.game_session_id
+            if sid not in first_by_session or m.time < first_by_session[sid].time:
+                first_by_session[sid] = m
+            if sid not in last_by_session or m.time > last_by_session[sid].time:
+                last_by_session[sid] = m
 
-        game_numbers = list(player_moves.values_list("game_number", flat=True).distinct())
+        # --- players_in_game solo para los last ---
+        last_moves = list(last_by_session.values())
+        players_map = {}
+        if last_moves:
+            for m in MoveRegister.objects.filter(id__in=[m.id for m in last_moves]).prefetch_related("players_in_game"):
+                players_map[m.id] = sorted((p.id, p.alias) for p in m.players_in_game.all())
 
-        if not game_numbers:
-            return Response({
-                "status":'error',
-                "message": "No se encontraron jugadas para este jugador en esa mesa en el rango indicado."
-            }, status=status.HTTP_404_NOT_FOUND)
-
-        # Traemos todos los movimientos de esos DominoGame para separar
-        # reinicios internos de la misma mesa.
-        moves = list(
-            MoveRegister.objects.filter(game_number__in=game_numbers)
-            .select_related("game", "player_move")
-            .prefetch_related("players_in_game")
-            .order_by("time", "id")
-        )
-
-        all_games = split_move_registers_by_game(moves)
-
+        # --- Respuesta ---
         games_data = []
-        for game in all_games:
-            game_moves_in_range = [move for move in game if from_dt <= move.time <= to_dt] if from_dt and to_dt else game
-            if not game_moves_in_range:
+        for sid in session_ids:
+            first_move = first_by_session.get(sid)
+            last_move = last_by_session.get(sid)
+            if not first_move or not last_move:
                 continue
-
-            # Solo devolvemos juegos donde el jugador realmente participo dentro del rango.
-            player_participated = any(player.id in {p.id for p in move.players_in_game.all()} for move in game_moves_in_range)
-            if not player_participated:
-                continue
-
-            first_move = game[0]
-            last_move = game[-1]
-            players_in_game = sorted(last_move.players_in_game.all(), key=lambda p: p.id)
-
             games_data.append({
                 "game_id": last_move.game_number,
                 "table_no": last_move.table_no,
-                "game_session_id": str(last_move.game_session_id) if last_move.game_session_id else None,
+                "game_session_id": str(sid) if sid else None,
                 "first_move_time": first_move.time,
                 "last_move_time": last_move.time,
-                "moves_count": len(game),
                 "board_in_game": last_move.board_in_game,
-                "players_in_game": PlayerListSerializer(players_in_game, many=True).data,
-                "first_move_player": first_move.player_move.id
+                "players_in_game": [{"id": pid, "alias": alias} for pid, alias in players_map.get(last_move.id, [])],
+                "first_move_player": first_move.player_move.id if first_move.player_move else None,
             })
 
-        if not games_data:
-            return Response({
-                "status":'error',
-                "message": "No se encontraron jugadas para este jugador en esa mesa en el rango indicado."
-            }, status=status.HTTP_404_NOT_FOUND)
-
-        # Mas reciente primero.
-        games_data = games_data[::-1]
-
+        games_data.sort(key=lambda g: g["last_move_time"], reverse=True)
         return Response({
             "status": "success",
-            "table_no": table_no,
-            "from_time": from_dt,
-            "to_time": to_dt,
+            "from_time": since,
             "count": len(games_data),
             "games": games_data,
         }, status=status.HTTP_200_OK)

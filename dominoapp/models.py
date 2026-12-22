@@ -723,6 +723,8 @@ class MoveRegister(models.Model):
     class Meta:
         indexes = [
             models.Index(fields=['time'], name='idx_move_time'),
+            models.Index(fields=['player_move', 'time'], name='idx_move_player_time'),
+            models.Index(fields=['game_session_id', 'time'], name='idx_move_session_time'),
         ]
 
 class ReferralPlayers(models.Model):
