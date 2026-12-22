@@ -256,54 +256,7 @@ class PlayerRequest:
             return is_valid, message, status_response       
 
         return True, message, status_response
-    
-    @staticmethod
-    def validate_last_game(request):
-        is_valid = False
-        message = None
-        status_response = None
-
-        required_keys = [
-            "table_no"
-        ]
-
-        is_valid, message = RequestValidator.validate_required_params(request, required_keys)
-        if not is_valid:
-            message = message
-            status_response = status.HTTP_400_BAD_REQUEST
-            return is_valid, message, status_response
-
-        validators = {
-            "table_no": RequestValidator.validate_numeric,
-            "from_time": RequestValidator.validate_timestamp,
-            "to_time": RequestValidator.validate_timestamp
-        }
-
-        is_valid, message = RequestValidator.validate_query_params(request, validators)
-
-        if not is_valid:
-            message = message
-            status_response = status.HTTP_400_BAD_REQUEST
-            return is_valid, message, status_response
-
-        from_time = request.query_params.get("from_time")
-        to_time = request.query_params.get("to_time")
-
-        if bool(from_time) != bool(to_time):
-            return False, "Los filtros from_time y to_time deben enviarse juntos.", status.HTTP_400_BAD_REQUEST
-
-        if from_time and to_time:
-            try:
-                from_dt = parse_filter_datetime(from_time)
-                to_dt = parse_filter_datetime(to_time)
-            except ValueError:
-                return False, "Formato de fecha invalido.", status.HTTP_400_BAD_REQUEST
-
-            if from_dt > to_dt:
-                return False, "from_time no puede ser mayor que to_time.", status.HTTP_400_BAD_REQUEST
-
-        return True, message, status_response
-
+   
     @staticmethod
     def validate_list_notifications(request):
         is_valid = False
