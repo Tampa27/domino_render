@@ -23,7 +23,6 @@ from dominoapp.views.request.players_request import parse_filter_datetime
 from dominoapp.connectors.discord_connector import DiscordConnector
 from dominoapp.utils.constants import ApiConstants
 from dominoapp.utils.players_tools import get_device_hash
-from dominoapp.utils.move_register_utils import split_move_registers_by_game
 from dominoapp.utils.transactions import create_promotion_transactions
 from dominoapp.utils.fcm_message import FCMNOTIFICATION
 import logging
@@ -123,7 +122,7 @@ class PlayerService:
         players_map = {}
         if last_moves:
             for m in MoveRegister.objects.filter(id__in=[m.id for m in last_moves]).prefetch_related("players_in_game"):
-                players_map[m.id] = sorted((p.id, p.alias) for p in m.players_in_game.all())
+                players_map[m.id] = PlayerListSerializer(m.players_in_game.all(), many=True).data
 
         # --- Respuesta ---
         games_data = []
@@ -139,7 +138,7 @@ class PlayerService:
                 "first_move_time": first_move.time,
                 "last_move_time": last_move.time,
                 "board_in_game": last_move.board_in_game,
-                "players_in_game": [{"id": pid, "alias": alias} for pid, alias in players_map.get(last_move.id, [])],
+                "players_in_game": players_map.get(last_move.id, []),
                 "first_move_player": first_move.player_move.id if first_move.player_move else None,
             })
 
