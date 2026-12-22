@@ -1120,6 +1120,7 @@ class CreateMoveRegister(serializers.ModelSerializer):
             raise("player_move is requirement")
 
         validated_data["game_number"] = game.id
+        validated_data["table_no"] = game.table_no
         validated_data["game_session_id"] = validated_data.get("game_session_id") or game.game_session_id
         validated_data["board_in_game"] = game.board if game.board != "" else None
         validated_data["board_left"] = game.leftValue if game.leftValue != -1 else None

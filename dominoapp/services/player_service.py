@@ -91,10 +91,12 @@ class PlayerService:
         if to_dt and timezone.is_naive(to_dt):
             to_dt = timezone.make_aware(to_dt, timezone.get_current_timezone())
 
+        filters = Q(players_in_game__id=player.id)
+        if table_no is not None:
+            filters &= Q(table_no=table_no)
         # Buscamos las jugadas del jugador en esa mesa y rango de fechas.
         player_moves = MoveRegister.objects.filter(
-            players_in_game__id=player.id,
-            game__table_no=table_no
+            filters
         )
 
         if from_dt and to_dt:
@@ -136,14 +138,14 @@ class PlayerService:
 
             games_data.append({
                 "game_id": last_move.game_number,
+                "table_no": last_move.table_no,
                 "game_session_id": str(last_move.game_session_id) if last_move.game_session_id else None,
-                "table_no": last_move.game.table_no if last_move.game_id else table_no,
                 "first_move_time": first_move.time,
                 "last_move_time": last_move.time,
                 "moves_count": len(game),
                 "board_in_game": last_move.board_in_game,
                 "players_in_game": PlayerListSerializer(players_in_game, many=True).data,
-                "first_move_player": PlayerListSerializer(first_move.player_move).data if first_move.player_move else None
+                "first_move_player": first_move.player_move.id
             })
 
         if not games_data:

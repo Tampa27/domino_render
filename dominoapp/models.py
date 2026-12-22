@@ -703,6 +703,7 @@ class BlockPlayer(models.Model):
 class MoveRegister(models.Model):
     game = models.ForeignKey(DominoGame,related_name="game_played",on_delete=models.SET_NULL, null=True, blank=True)
     game_number = models.BigIntegerField()
+    table_no = models.IntegerField(default=1)
     board_in_game = models.CharField(max_length=500,blank=True, null=True)
     board_left = models.SmallIntegerField(null=True, blank=True)
     board_right = models.SmallIntegerField(null=True, blank=True)
