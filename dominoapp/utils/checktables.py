@@ -446,7 +446,14 @@ def automatic_tournament(tournament_id: int):
         
         player_list = tournament.player_list.all()
         player_in_tournament = player_list.count()
-        diff_start = tournament.start_at - timedelta(minutes=5)
+
+        try:
+            notification_to_start = int(os.environ.get("TOURNAMENT_NOTIFY_TO_START", 5))
+        except Exception as error:
+            logger.error(f'Error al convertir TOURNAMENT_NOTIFY_TO_START a entero: {str(error)}')
+            notification_to_start = 5
+
+        diff_start = tournament.start_at - timedelta(minutes=notification_to_start)
         if  diff_start < now and not tournament.notification_5 and int(player_in_tournament) == int(tournament.max_player):
                        
             from dominoapp.tasks import async_send_fcm_message
@@ -458,7 +465,7 @@ def automatic_tournament(tournament_id: int):
                     async_send_fcm_message.delay(
                         users_id=list(players_id),
                         title= "⏰ Recordatorio de inicio",
-                        message=f"Recordatorio: El torneo comienza en 5 minutos, a las {tournament.start_at.astimezone(pytz.timezone(player_timezone)).strftime('%H:%M')}. ¡Nos vemos pronto en la mesa!"
+                        message=f"Recordatorio: El torneo comienza en {notification_to_start} minutos, a las {tournament.start_at.astimezone(pytz.timezone(player_timezone)).strftime('%H:%M')}. ¡Nos vemos pronto en la mesa!"
                     )
                 except Exception as error:
                     logger.error(f'Error al enviar notificacion FCM de recordatorio de inicio de torneo" => {str(error)}')
