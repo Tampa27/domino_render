@@ -588,6 +588,7 @@ class MoveRegisterAdmin(admin.ModelAdmin):
 
     list_display = [
         "game_number",
+        "table_no",
         "player_alias",
         "tile_move",
         "board_left",
