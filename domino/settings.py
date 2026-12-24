@@ -282,14 +282,22 @@ LOGGING = {
             "class": "dominoapp.utils.api_logger.LogHandlerDiscord",
             'include_html': False,
             'level': 'ERROR'
-        }
+        },
+        'console': {
+            'class': 'logging.StreamHandler',
+        },
     },
     'loggers': {
         'django': {
             'handlers': ['discord_error'],
             'level': 'ERROR',
             'propagate': False,
-        }
+        },
+        'memory_monitor': {
+            'handlers': ['console'],  # o un handler StreamHandler
+            'level': 'INFO',
+            'propagate': False,
+        },
     },
 }
 
