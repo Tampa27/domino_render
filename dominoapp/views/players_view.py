@@ -145,7 +145,8 @@ class PlayerView(viewsets.ModelViewSet):
             operation_id="personal_rankin",
             parameters=[
                 OpenApiParameter(name="start_date", type=str, description="Fecha de inicio con formato `d-m-y`"),
-                OpenApiParameter(name="end_date", type=str, description="Fecha final con formato `d-m-y`")
+                OpenApiParameter(name="end_date", type=str, description="Fecha final con formato `d-m-y`"),
+                OpenApiParameter(name="player_id", type=int, description="ID del player", required=False)
                 ],
             request=None,
             responses={

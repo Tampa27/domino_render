@@ -733,13 +733,23 @@ class PlayerService:
         
         start_date = request.query_params.get('start_date')
         end_date = request.query_params.get('end_date')
+
+        player_id = request.query_params.get('player_id', None)
         
-        try:
-            player = Player.objects.get(user__id = request.user.id)
-            if player.is_block:
-                return Response({"status":'error',"message":"Este player esta bloqueado. Contacta a los administradores."},status=status.HTTP_401_UNAUTHORIZED)
-        except:
-            return Response({"status":'error',"message":"Player no encontrado."}, status= status.HTTP_404_NOT_FOUND)
+        if player_id:
+            try:
+                player = Player.objects.get(id=player_id)
+                if player.is_block:
+                    return Response({"status":'error',"message":"Este player esta bloqueado. Contacta a los administradores."},status=status.HTTP_401_UNAUTHORIZED)
+            except:
+                return Response({"status":'error',"message":"Player no encontrado."}, status= status.HTTP_404_NOT_FOUND)
+        else:
+            try:
+                player = Player.objects.get(user__id = request.user.id)
+                if player.is_block:
+                    return Response({"status":'error',"message":"Este player esta bloqueado. Contacta a los administradores."},status=status.HTTP_401_UNAUTHORIZED)
+            except:
+                return Response({"status":'error',"message":"Player no encontrado."}, status= status.HTTP_404_NOT_FOUND)
         
         serializer = PlayerPersonalRankinSerializer(player)
         serializer.context['start_date'] = start_date

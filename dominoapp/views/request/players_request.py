@@ -245,7 +245,8 @@ class PlayerRequest:
         
         validators = {
             "start_date": RequestValidator.validate_timestamp,
-            "end_date": RequestValidator.validate_timestamp
+            "end_date": RequestValidator.validate_timestamp,
+            "player_id": RequestValidator.validate_numeric
         }
         
         is_valid, message = RequestValidator.validate_query_params(request, validators)
