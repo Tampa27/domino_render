@@ -62,7 +62,7 @@ def _memory_reaper():
 
     THRESHOLD_MB = 240
     CHECK_INTERVAL = 60
-    COOLDOWN = 150
+    COOLDOWN = 300
 
     last_cleanup = 0
 
