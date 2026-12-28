@@ -6,8 +6,9 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 from django.db import transaction
-from django.db.models import Q, F, ExpressionWrapper, FloatField, Case, When, Value, Exists, OuterRef, Sum, IntegerField, Subquery
-from django.db.models.functions import Coalesce
+from django.db.models import Q, F, ExpressionWrapper, FloatField, Case, When, \
+    Value, Exists, OuterRef, Sum, IntegerField, Subquery, Window, prefetch_related_objects
+from django.db.models.functions import Coalesce, RowNumber
 from django.contrib.auth.models import User
 from django.utils import timezone
 from django.shortcuts import redirect
@@ -80,8 +81,11 @@ class PlayerService:
         since = timezone.now() - timedelta(hours=12)
 
         session_ids = list(
-            MoveRegister.objects.filter(player_move__id=player.id, time__gte=since)
-            .exclude(game_session_id__isnull=True)
+            MoveRegister.objects.filter(
+                player_move__id=player.id,
+                time__gte=since,
+                game_session_id__isnull=False
+                )
             .values_list("game_session_id", flat=True)
             .distinct()
         )
@@ -92,45 +96,92 @@ class PlayerService:
         # --- First y last por sesión (2 queries con Subquery) ---
         base = MoveRegister.objects.filter(game_session_id__in=session_ids)
 
-        first_ids = base.filter(
-            game_session_id=OuterRef("game_session_id")
-        ).order_by("time", "id").values("id")[:1]
-
-        last_ids = base.filter(
-            game_session_id=OuterRef("game_session_id")
-        ).order_by("-time", "-id").values("id")[:1]
-
-        boundary = list(
-            base.filter(Q(id__in=Subquery(first_ids)) | Q(id__in=Subquery(last_ids)))
-            .select_related("player_move")
-            .only("id", "game_number", "table_no", "time", "game_session_id",
-                "board_in_game", "player_move__id", "player_move__alias")
+        # 2. Primer movimiento de cada sesión.
+        first_moves = list(
+            base.order_by(
+                "game_session_id", "time", "id"
+            )
+            .distinct("game_session_id")
+            .only(
+                "id",
+                "game_session_id",
+                "time",
+                "player_move_id",
+            )
         )
 
-        # Separar first y last por sesión
-        first_by_session = {}
-        last_by_session = {}
-        for m in boundary:
-            sid = m.game_session_id
-            if sid not in first_by_session or m.time < first_by_session[sid].time:
-                first_by_session[sid] = m
-            if sid not in last_by_session or m.time > last_by_session[sid].time:
-                last_by_session[sid] = m
+        # 3. Último movimiento de cada sesión.
+        last_moves = list(
+            base.order_by(
+                "game_session_id", "-time", "-id"
+            )
+            .distinct("game_session_id")
+            .only(
+                "id",
+                "game_session_id",
+                "game_number",
+                "table_no",
+                "time",
+                "board_in_game",
+            )
+        )
 
-        # --- players_in_game solo para los last ---
-        last_moves = list(last_by_session.values())
-        players_map = {}
-        if last_moves:
-            for m in MoveRegister.objects.filter(id__in=[m.id for m in last_moves]).prefetch_related("players_in_game"):
-                players_map[m.id] = PlayerListSerializer(m.players_in_game.all(), many=True).data
+        first_by_session = {
+            m.game_session_id: m for m in first_moves
+        }
 
+        last_by_session = {
+            m.game_session_id: m for m in last_moves
+        }
+
+        # --- Primeros moves por sesión: fichas iniciales de cada jugador ---
+        first_player_moves = (
+            base.exclude(player_move__isnull=True)
+            .annotate(
+                rn=Window(
+                    expression=RowNumber(),
+                    partition_by=[
+                        F("game_session_id"),
+                        F("player_move_id"),
+                    ],
+                    order_by=[F("time").asc(), F("id").asc()]
+                )
+            )
+            .filter(rn=1)
+            .values_list("game_session_id", "player_move_id", "player_tiles")
+        )
+
+        first_tile_by_session_player = {}
+        for sid, pid, tiles in first_player_moves:
+            first_tile_by_session_player[(sid, pid)] = tiles
+
+        # 5. Precargar participantes sin volver a consultar MoveRegister.
+        prefetch_related_objects(
+            last_moves,
+            "players_in_game"
+        )
+
+        
         # --- Respuesta ---
         games_data = []
-        for sid in session_ids:
+        for last_move in last_moves:
+            sid = last_move.game_session_id
             first_move = first_by_session.get(sid)
-            last_move = last_by_session.get(sid)
-            if not first_move or not last_move:
+            if not first_move:
                 continue
+
+            players_data = PlayerListSerializer(
+                last_move.players_in_game.all(),
+                many=True
+            ).data
+            
+            for p_data in players_data:
+                p_data["player_tile"] = (
+                    first_tile_by_session_player.get(
+                        (sid, p_data["id"])
+                    )
+                )
+            
             games_data.append({
                 "game_id": last_move.game_number,
                 "table_no": last_move.table_no,
@@ -138,7 +189,7 @@ class PlayerService:
                 "first_move_time": first_move.time,
                 "last_move_time": last_move.time,
                 "board_in_game": last_move.board_in_game,
-                "players_in_game": players_map.get(last_move.id, []),
+                "players_in_game": players_data,
                 "first_move_player": first_move.player_move.id if first_move.player_move else None,
             })
 
