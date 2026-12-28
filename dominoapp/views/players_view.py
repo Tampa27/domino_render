@@ -11,7 +11,7 @@ from dominoapp.serializers import PlayerSerializer, PlayerLoginSerializer, \
 from dominoapp.services.player_service import PlayerService, PlayerRankinSerializer
 from dominoapp.views.request.players_request import PlayerRequest
 from drf_spectacular.utils import extend_schema, inline_serializer, OpenApiParameter
-from rest_framework.serializers import IntegerField, CharField, URLField, DateTimeField
+from rest_framework.serializers import IntegerField, CharField, URLField, DateTimeField, DecimalField
 from dominoapp.utils.constants import ApiConstants
 
 
@@ -209,7 +209,18 @@ class PlayerView(viewsets.ModelViewSet):
                                 "first_move_time": DateTimeField(),
                                 "last_move_time": DateTimeField(),
                                 "board_in_game": CharField(allow_null=True),
-                                "players_in_game": PlayerListSerializer(many=True),
+                                "players_in_game":inline_serializer(
+                                    name="Player In Game With Tile",
+                                    fields={
+                                        "id": IntegerField(),
+                                        "name": CharField(allow_null=True),
+                                        "alias": CharField(),
+                                        "photo_url": URLField(allow_null=True),
+                                        "elo": DecimalField(max_digits=10, decimal_places=2),
+                                        "player_tile": CharField(allow_null=True),
+                                    },
+                                    many=True,
+                                ),
                                 "first_move_player": IntegerField(allow_null=True)
                             },
                             many=True

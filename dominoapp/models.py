@@ -18,7 +18,7 @@ logger = logging.getLogger('django')
 class Player(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='user_player')
     alias = models.CharField(max_length=50, db_index=True) 
-    tiles = models.CharField(max_length=50,default="")
+    tiles = models.CharField(max_length=50,default="", blank=True, null=True)
     phone = models.CharField(max_length=20,blank=True, null=True, validators=[RegexValidator(regex=r'^\+{1}?\d{9,15}$')])
     earned_coins = models.IntegerField(default=0)
     recharged_coins = models.IntegerField(default=0)
@@ -718,7 +718,7 @@ class MoveRegister(models.Model):
     time = models.DateTimeField(auto_now_add=True)
     play_automatic = models.BooleanField(default=False)
     transactions_list = models.ManyToManyField(to=Transaction, blank=True, related_name="transaction_for_movement")
-    game_session_id = models.UUIDField(null=True, blank=True, db_index=True)
+    game_session_id = models.UUIDField(null=True, blank=True)
 
     class Meta:
         indexes = [
