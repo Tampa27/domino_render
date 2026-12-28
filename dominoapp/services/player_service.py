@@ -148,12 +148,12 @@ class PlayerService:
                 )
             )
             .filter(rn=1)
-            .values_list("game_session_id", "player_move_id", "player_tiles")
+            .values_list("game_session_id", "player_move_id", "player_tiles", "tile_move")
         )
 
         first_tile_by_session_player = {}
-        for sid, pid, tiles in first_player_moves:
-            first_tile_by_session_player[(sid, pid)] = tiles
+        for sid, pid, tiles, tile_move in first_player_moves:
+            first_tile_by_session_player[(sid, pid)] = f"{tiles},{tile_move}"
 
         # 5. Precargar participantes sin volver a consultar MoveRegister.
         prefetch_related_objects(
@@ -190,7 +190,7 @@ class PlayerService:
                 "last_move_time": last_move.time,
                 "board_in_game": last_move.board_in_game,
                 "players_in_game": players_data,
-                "first_move_player": first_move.player_move.id if first_move.player_move else None,
+                "first_move_player": first_move.player_move_id
             })
 
         games_data.sort(key=lambda g: g["last_move_time"], reverse=True)
