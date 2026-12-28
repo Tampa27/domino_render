@@ -240,6 +240,13 @@ def async_grant_pair_promotion(player_id: int, amount: int):
                 descriptions="Por jugar en una mesa de reglas por parejas.",
             )
             tx.status_list.add(status_cp)
+
+            FCMNOTIFICATION.send_fcm_message(
+                player.user, 
+                title="Promoción por parejas",
+                body=f"Has recibido {amount} monedas de promoción por jugar en una mesa de reglas por parejas."
+                )
+
     except Player.DoesNotExist:
         logger.warning(f"Player {player_id} ya no existe, promoción omitida")
     except Exception as error:
