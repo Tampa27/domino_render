@@ -13,7 +13,7 @@ from dominoapp.services.transfermovil_service import TransfermovilService
 from dominoapp.serializers import ListTransactionsSerializer, ListTransactionsAdminSerializer, PackageCoinsSerializer
 from dominoapp.utils.request_permitions import IsSuperAdminUser
 from drf_spectacular.utils import extend_schema, inline_serializer, OpenApiParameter
-from rest_framework.serializers import IntegerField, CharField, JSONField
+from rest_framework.serializers import IntegerField, CharField, JSONField, DecimalField
 
 class PaymentListPagination(PageNumberPagination):
     page_size = 3
@@ -855,7 +855,7 @@ class PaymentView(viewsets.GenericViewSet, mixins.ListModelMixin):
                 fields={
                     "token": CharField(required=True),
                     "coins": IntegerField(required=True),
-                    "pay": IntegerField(required=False),
+                    "pay": DecimalField(required=False, max_digits=9, decimal_places=2),
                     "player_id": IntegerField(required=True)
                 }
             )

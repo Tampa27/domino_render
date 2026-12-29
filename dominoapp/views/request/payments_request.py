@@ -340,7 +340,7 @@ class PaymentRequest:
 
         validators = {
             "coins": RequestValidator.validate_numeric,
-            "pay": RequestValidator.validate_numeric,
+            "pay": RequestValidator.validate_decimal,
             "token": RequestValidator.validate_text,
             "player_id": RequestValidator.validate_numeric
         }

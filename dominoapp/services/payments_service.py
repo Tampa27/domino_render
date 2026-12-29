@@ -1344,7 +1344,7 @@ class PaymentService:
         secret_apk_key = os.getenv("SECRET_APK_KEY", "domino_club_2025")
         text_encode = f"{player.id}_{request.data['coins']}_{secret_apk_key}"
         token_hash_sha256 = hashlib.sha256(text_encode.encode()).hexdigest()
-
+        
         token = request.data.get("token", None)
         
         if not token or token != token_hash_sha256:
@@ -1370,10 +1370,17 @@ class PaymentService:
             descriptions=f"El player {player.alias} ha comprado {request.data['coins']} monedas desde google."
         )
 
+        pay_amount = request.data.get('pay', 0)
+        ###########################################
+        if pay_amount == 50 or pay_amount == "50":
+            # Se hace esto pq para la apk es mejor trabajar con enteros que con decimales
+            pay_amount = 0.50
+        ###########################################
+        
         payment = Payment.objects.create(
             transaction = new_transaction,
             user = player,
-            amount = int(request.data["pay"]),
+            amount = pay_amount,
             paid_time = datetime.now(),
             currency = "USD"
         )
@@ -1387,7 +1394,7 @@ class PaymentService:
             {
                 'player': player.alias,
                 "amount": request.data['coins'],
-                "pay": request.data.get('pay', None),
+                "pay": pay_amount,
                 "paymentmethod": "google",
                 'admin': None
             }
