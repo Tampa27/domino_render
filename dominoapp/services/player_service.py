@@ -130,10 +130,6 @@ class PlayerService:
             m.game_session_id: m for m in first_moves
         }
 
-        last_by_session = {
-            m.game_session_id: m for m in last_moves
-        }
-
         # --- Primeros moves por sesión: fichas iniciales de cada jugador ---
         first_player_moves = (
             base.exclude(player_move__isnull=True)
@@ -153,7 +149,7 @@ class PlayerService:
 
         first_tile_by_session_player = {}
         for sid, pid, tiles, tile_move in first_player_moves:
-            first_tile_by_session_player[(sid, pid)] = f"{tiles},{tile_move}"
+            first_tile_by_session_player[(sid, pid)] = f"{tiles}" if tile_move == "-1|-1" else f"{tiles},{tile_move}"
 
         # 5. Precargar participantes sin volver a consultar MoveRegister.
         prefetch_related_objects(
