@@ -74,9 +74,12 @@ class PlayerService:
     @staticmethod
     def process_last_game(request):
         try:
-            player = Player.objects.get(user__id=request.user.id)
+            player = Player.objects.only("id").get(user__id=request.user.id)
         except Player.DoesNotExist:
             return Response({"status": 'error', "message": "Este player no se encuentra. Vuelva a actualizar."}, status=status.HTTP_404_NOT_FOUND)
+
+        if player.is_block:
+            return Response({"status":'error',"message":"Este player esta bloqueado. Contacta a los administradores."},status=status.HTTP_401_UNAUTHORIZED)
 
         since = timezone.now() - timedelta(hours=12)
 
@@ -144,18 +147,20 @@ class PlayerService:
                 )
             )
             .filter(rn=1)
+            .order_by("game_session_id", "time", "id")
             .values_list("game_session_id", "player_move_id", "player_tiles", "tile_move")
         )
 
         first_tile_by_session_player = {}
+        player_order_by_session = {}
+        # first_player_moves viene ordenado por time, id (Window order_by)
+        # → el orden de aparición de player_id es el orden de turno en la mesa.
         for sid, pid, tiles, tile_move in first_player_moves:
             first_tile_by_session_player[(sid, pid)] = f"{tiles}" if tile_move == "-1|-1" else f"{tiles},{tile_move}"
-
+            player_order_by_session.setdefault(sid, []).append(pid)
+        
         # 5. Precargar participantes sin volver a consultar MoveRegister.
-        prefetch_related_objects(
-            last_moves,
-            "players_in_game"
-        )
+        prefetch_related_objects(last_moves,"players_in_game")
 
         
         # --- Respuesta ---
@@ -170,6 +175,11 @@ class PlayerService:
                 last_move.players_in_game.all(),
                 many=True
             ).data
+
+            # Ordenar por orden de turno (primer move de cada jugador en la sesión)
+            order = player_order_by_session.get(sid, [])
+            order_index = {pid: i for i, pid in enumerate(order)}
+            players_data.sort(key=lambda p: (order_index.get(p["id"], 99999), p["id"]))
             
             for p_data in players_data:
                 p_data["player_tile"] = (
